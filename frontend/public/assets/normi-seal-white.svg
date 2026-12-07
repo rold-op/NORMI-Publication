@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" preserveAspectRatio="xMidYMid meet" fill="none" role="img" aria-label="Northern Mindanao Colleges, Inc. Monochrome White Seal">
+  <defs>
+    <path id="normiTopArcWhite" d="M 22,100 A 78,78 0 1,1 178,100" />
+    <path id="normiBottomArcWhite" d="M 18,106 A 82,82 0 0,0 182,106" />
+  </defs>
+  <circle cx="100" cy="100" r="96.5" fill="#17582d" stroke="#F7F7F5" stroke-width="2.6" />
+  <circle cx="100" cy="100" r="91.5" stroke="#F7F7F5" stroke-width="1.2" stroke-opacity="0.8" />
+  <circle cx="100" cy="100" r="67" fill="#17582d" stroke="#F7F7F5" stroke-width="1.8" />
+  <text fill="#F7F7F5" font-family="Geist, -apple-system, sans-serif" font-size="9.2" font-weight="700" letter-spacing="1.2">
+    <textPath href="#normiTopArcWhite" startOffset="50%" text-anchor="middle">NORTHERN MINDANAO COLLEGES, INC.</textPath>
+  </text>
+  <text fill="#F7F7F5" font-family="Geist, -apple-system, sans-serif" font-size="10.5" font-weight="800" letter-spacing="2.2">
+    <textPath href="#normiBottomArcWhite" startOffset="50%" text-anchor="middle">★ NORMI ★</textPath>
+  </text>
+  <polygon points="100,40 150,126 50,126" fill="none" stroke="#F7F7F5" stroke-width="2" stroke-linejoin="round" />
+  <path d="M100 50 C106 58, 108 66, 100 73 C92 66, 94 58, 100 50 Z" fill="#F7F7F5" />
+  <path d="M94 59 C96 63, 96 68, 99 72 C93 70, 91 64, 94 59 Z" fill="#F7F7F5" fill-opacity="0.8" />
+  <path d="M106 59 C104 63, 104 68, 101 72 C107 70, 109 64, 106 59 Z" fill="#F7F7F5" fill-opacity="0.8" />
+  <rect x="94" y="73" width="12" height="4" rx="1.5" fill="#F7F7F5" />
+  <path d="M96.5 77 L103.5 77 L102 99 L98 99 Z" fill="#F7F7F5" />
+  <path d="M68 102 Q84 95 100 103 Q116 95 132 102 L132 119 Q116 112 100 120 Q84 112 68 119 Z" fill="#F7F7F5" stroke="#17582d" stroke-width="1.5" />
+  <line x1="100" y1="103" x2="100" y2="120" stroke="#17582d" stroke-width="1.6" />
+  <text x="100" y="140" text-anchor="middle" fill="#F7F7F5" font-family="Geist, -apple-system, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.6">1946</text>
+  <path d="M74 146 Q88 152 100 148 Q112 152 126 146" stroke="#F7F7F5" stroke-width="1.6" stroke-linecap="round" fill="none" />
+  <path d="M80 150 Q92 146 100 151 Q108 146 120 150" stroke="#F7F7F5" stroke-width="1.2" stroke-opacity="0.8" stroke-linecap="round" fill="none" />
+</svg>

@@ -1,0 +1,218 @@
+openapi: 3.1.0
+info:
+  title: Norminian Publication Office Management & Graduation Archive API
+  version: 1.0.0
+  description: >
+    REST API contract for Northern Mindanao Colleges, Inc. (NORMI) — Est. 1946 (Domus Excellentia).
+    Governs multi-level student rosters (Kinder through Masteral), 6-tier graduating JPEG portrait
+    uploads, annual Yearbooks, The Norminian school papers, and Editorial Board RBAC.
+servers:
+  - url: http://localhost:4000
+    description: Local Node.js Express Backend
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - BearerAuth: []
+
+paths:
+  /api/health:
+    get:
+      summary: Backend liveness check
+      security: []
+      responses:
+        '200':
+          description: Service healthy
+
+  /api/students:
+    get:
+      summary: List all students with nested academic progression records
+      responses:
+        '200':
+          description: Array of StudentWithRecordsDTO
+    post:
+      summary: Create a new master student profile with initial academic record
+      responses:
+        '201':
+          description: Created student and academic record
+
+  /api/students/{id}:
+    patch:
+      summary: Update master student profile and optional academic stage record
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Updated student profile
+
+  /api/students/{id}/levels:
+    post:
+      summary: Attach a new academic level to an existing alumni/student profile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Academic level attached
+
+  /api/students/import/preview:
+    post:
+      summary: Parse & normalize CSV roster and classify rows as Link to Existing Alumni or New Student Profile
+      responses:
+        '200':
+          description: Preview rows with alumni match classification
+
+  /api/students/import/commit:
+    post:
+      summary: Commit validated CSV batch (links alumni or creates new profiles)
+      responses:
+        '200':
+          description: Import summary counts
+
+  /api/students/export/csv:
+    get:
+      summary: Export complete student roster & academic history as CSV
+      responses:
+        '200':
+          description: text/csv attachment
+
+  /api/portraits/{recordId}:
+    post:
+      summary: Upload graduating portrait (.jpg/.jpeg only), resize to max 800x800 80% JPEG via Sharp, store in graduation-photos
+      parameters:
+        - name: recordId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                portrait:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Portrait compressed and stored
+        '403':
+          description: Record is not in an eligible graduating tier or caller lacks can_upload_photos
+        '415':
+          description: Non-JPEG file rejected
+
+  /api/yearbooks:
+    get:
+      summary: List all yearbook editions
+      responses:
+        '200':
+          description: Array of YearbookDTO
+    post:
+      summary: Create a new yearbook edition
+      responses:
+        '201':
+          description: Created yearbook edition
+
+  /api/yearbooks/{id}:
+    patch:
+      summary: Update yearbook edition metadata or production status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Updated yearbook edition
+
+  /api/school-papers:
+    get:
+      summary: List all campus newspapers, literary folios, and magazines
+      responses:
+        '200':
+          description: Array of SchoolPaperDTO
+    post:
+      summary: Publish or log a new periodical issue
+      responses:
+        '201':
+          description: Created school paper issue
+
+  /api/school-papers/{id}:
+    patch:
+      summary: Update periodical issue metadata or editorial status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Updated school paper issue
+
+  /api/editorial-board:
+    get:
+      summary: List Editorial Board masthead staff and RBAC flags
+      responses:
+        '200':
+          description: Array of EditorialBoardDTO
+    post:
+      summary: Assign a new Editorial Board staff member (Admin only)
+      responses:
+        '201':
+          description: Created board member
+
+  /api/editorial-board/{id}:
+    patch:
+      summary: Update staff member role and RBAC permissions (Admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Updated board member
+
+  /api/editorial-board/{id}/status:
+    patch:
+      summary: Toggle board member status between Active and Suspended (Admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Status updated
+
+  /api/editorial-board/audit-logs:
+    get:
+      summary: Retrieve chronological Editorial Activity Log
+      responses:
+        '200':
+          description: Array of EditorialAuditLogDTO

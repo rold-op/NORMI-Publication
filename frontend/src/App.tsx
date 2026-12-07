@@ -1,0 +1,1513 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'framer-motion';
+import type {
+  CreateBoardMemberPayload,
+  EditorialAuditLogDTO,
+  EditorialBoardDTO,
+} from '@api/contracts/editorialBoard.contract';
+import type {
+  CreateSchoolPaperPayload,
+  SchoolPaperDTO,
+} from '@api/contracts/schoolPapers.contract';
+import {
+  isGraduatingTier,
+  type AcademicRecordDTO,
+  type CsvExportOptions,
+  type CsvPreviewRow,
+  type StudentWithRecordsDTO,
+} from '@api/contracts/students.contract';
+import type { CreateYearbookPayload, YearbookDTO } from '@api/contracts/yearbooks.contract';
+import { AuthPage } from './components/auth/AuthPage';
+import { AppShell } from './components/common/AppShell';
+import type { ActiveModule } from './components/common/Sidebar';
+import { ToastBanner, type ToastItem, type ToastVariant } from './components/common/ToastBanner';
+import {
+  EDITORIAL_EASE,
+  NormiPortalEntry,
+  SkeletonMorphCard,
+} from './components/motion/MotionPrimitives';
+import { DashboardView } from './components/dashboard/DashboardView';
+import { BoardMemberModal } from './components/editorial-board/BoardMemberModal';
+import { EditorialBoardView } from './components/editorial-board/EditorialBoardView';
+import { SchoolPaperModal } from './components/school-papers/SchoolPaperModal';
+import { SchoolPapersView } from './components/school-papers/SchoolPapersView';
+import { CsvExportModal } from './components/students/CsvExportModal';
+import { CsvImportModal } from './components/students/CsvImportModal';
+import { PortraitUploadModal } from './components/students/PortraitUploadModal';
+import { ProgressionDrawer } from './components/students/ProgressionDrawer';
+import { StudentInfoModal } from './components/students/StudentInfoModal';
+import {
+  StudentModal,
+  type StudentModalMode,
+  type StudentModalSubmitPayload,
+} from './components/students/StudentModal';
+import { StudentsView, type DirectoryFilters } from './components/students/StudentsView';
+import { YearbookModal } from './components/yearbooks/YearbookModal';
+import { YearbooksView } from './components/yearbooks/YearbooksView';
+import type { CompressedPortraitOutput } from './hooks/useJpegCompressor';
+import { useSupabaseAuth } from './hooks/useSupabaseAuth';
+import {
+  addAcademicLevelInDb,
+  commitCsvRowsInDb,
+  createStudentInDb,
+  fetchFullArchive,
+  saveBoardMemberInDb,
+  saveSchoolPaperInDb,
+  saveYearbookInDb,
+  toggleBoardMemberStatusInDb,
+  updateStudentInDb,
+  uploadPortraitInDb,
+} from './lib/archiveApi';
+import { buildInitialSeedState, type ArchiveStoreState } from './lib/seedData';
+import { isSupabaseFrontendConfigured } from './lib/supabaseClient';
+
+const STORAGE_KEY = 'norminian_publication_archive_v4';
+const LEGACY_STORAGE_KEYS = [
+  'norminian_publication_archive_v1',
+  'norminian_publication_archive_v2',
+  'norminian_publication_archive_v3',
+];
+const LEGACY_SEED_STUDENT_IDS = new Set([
+  'st-001',
+  'st-002',
+  'st-003',
+  'st-004',
+  'st-005',
+  'st-006',
+  'st-007',
+  'st-008',
+  'st-009',
+  'st-010',
+  'st-011',
+  'st-012',
+]);
+
+const DEFAULT_FILTERS: DirectoryFilters = {
+  search: '',
+  department: 'ALL',
+  yearLevel: 'ALL',
+  section: 'ALL',
+  strand: 'ALL',
+  course: 'ALL',
+  photoStatus: 'ALL',
+  schoolYear: 'ALL',
+};
+
+function makeId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function loadInitialArchive(): ArchiveStoreState {
+  if (isSupabaseFrontendConfigured) {
+    return {
+      students: [],
+      yearbooks: [],
+      schoolPapers: [],
+      boardMembers: [],
+      auditLogs: [],
+    };
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ArchiveStoreState;
+      if (Array.isArray(parsed.students) && Array.isArray(parsed.yearbooks)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Fall back to fresh archival seed
+  }
+  return buildInitialSeedState();
+}
+
+export function App() {
+  const [archive, setArchive] = useState<ArchiveStoreState>(() => loadInitialArchive());
+  const [activeModule, setActiveModule] = useState<ActiveModule>('dashboard');
+  const [introPhase, setIntroPhase] = useState<'center' | 'docked'>('center');
+  const introRunKey = 0;
+  const [isHydrating, setIsHydrating] = useState(true);
+
+  const [dashboardSyFilter, setDashboardSyFilter] = useState('ALL');
+  const [directoryFilters, setDirectoryFilters] = useState<DirectoryFilters>(DEFAULT_FILTERS);
+
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [drawerStudentId, setDrawerStudentId] = useState<string | null>(null);
+
+  const [studentModalMode, setStudentModalMode] = useState<StudentModalMode | null>(null);
+  const [studentInfoTarget, setStudentInfoTarget] = useState<{
+    student: StudentWithRecordsDTO;
+    record: AcademicRecordDTO;
+  } | null>(null);
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [portraitTarget, setPortraitTarget] = useState<{
+    student: StudentWithRecordsDTO;
+    record: AcademicRecordDTO;
+  } | null>(null);
+
+  const [yearbookModalState, setYearbookModalState] = useState<{
+    open: boolean;
+    editing: YearbookDTO | null;
+  }>({ open: false, editing: null });
+
+  const [paperModalState, setPaperModalState] = useState<{
+    open: boolean;
+    editing: SchoolPaperDTO | null;
+  }>({ open: false, editing: null });
+
+  const [boardModalState, setBoardModalState] = useState<{
+    open: boolean;
+    editing: EditorialBoardDTO | null;
+  }>({ open: false, editing: null });
+
+  const [csvExportModalOpen, setCsvExportModalOpen] = useState(false);
+  const [isSyncingArchive, setIsSyncingArchive] = useState(false);
+
+  const auth = useSupabaseAuth(archive.boardMembers);
+  const actorName = auth.userFullName ?? auth.activeMember?.full_name ?? auth.userEmail ?? 'Prof. Elena G. Valmores';
+  const actorRole = auth.activeMember?.role ?? 'Publication Adviser';
+  const actorInitials = actorName
+    .replace(/^(Prof\.|Dr\.|Mr\.|Ms\.)\s+/i, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+
+  useEffect(() => {
+    try {
+      for (const oldKey of LEGACY_STORAGE_KEYS) {
+        localStorage.removeItem(oldKey);
+      }
+      if (isSupabaseFrontendConfigured) {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage cleanup errors
+    }
+
+    if (!isSupabaseFrontendConfigured) {
+      setArchive((prev) => {
+        const hasLegacySeeds = prev.students.some((st) => LEGACY_SEED_STUDENT_IDS.has(st.id));
+        if (!hasLegacySeeds) return prev;
+        return buildInitialSeedState();
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isSupabaseFrontendConfigured) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(archive));
+    } catch {
+      // Ignore storage quota overflow in browser demo storage
+    }
+  }, [archive]);
+
+  // Phase 0 Choreography: 2.0s Center Seal Hold -> Dock & Diagonal Wipe -> 280ms Skeleton Hydration
+  useEffect(() => {
+    setIntroPhase('center');
+    setIsHydrating(true);
+
+    const dockTimer = window.setTimeout(() => {
+      setIntroPhase('docked');
+    }, 2000);
+
+    const hydrateTimer = window.setTimeout(() => {
+      setIsHydrating(false);
+    }, 2430);
+
+    return () => {
+      window.clearTimeout(dockTimer);
+      window.clearTimeout(hydrateTimer);
+    };
+  }, [introRunKey]);
+
+  const triggerHydrationPulse = useCallback(() => {
+    setIsHydrating(true);
+    window.setTimeout(() => {
+      setIsHydrating(false);
+    }, 280);
+  }, []);
+
+  const handleSelectModule = useCallback(
+    (mod: ActiveModule) => {
+      if (mod === activeModule) return;
+      setActiveModule(mod);
+      triggerHydrationPulse();
+    },
+    [activeModule, triggerHydrationPulse]
+  );
+
+  const handleChangeDashboardSy = useCallback(
+    (sy: string) => {
+      setDashboardSyFilter(sy);
+      triggerHydrationPulse();
+    },
+    [triggerHydrationPulse]
+  );
+
+  // Close topmost open modal or drawer when pressing Escape
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      let closed = false;
+      if (portraitTarget) {
+        setPortraitTarget(null);
+        closed = true;
+      } else if (studentModalMode) {
+        setStudentModalMode(null);
+        closed = true;
+      } else if (studentInfoTarget) {
+        setStudentInfoTarget(null);
+        closed = true;
+      } else if (csvModalOpen) {
+        setCsvModalOpen(false);
+        closed = true;
+      } else if (yearbookModalState.open) {
+        setYearbookModalState({ open: false, editing: null });
+        closed = true;
+      } else if (paperModalState.open) {
+        setPaperModalState({ open: false, editing: null });
+        closed = true;
+      } else if (boardModalState.open) {
+        setBoardModalState({ open: false, editing: null });
+        closed = true;
+      } else if (drawerStudentId) {
+        setDrawerStudentId(null);
+        closed = true;
+      }
+
+      if (closed && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    portraitTarget,
+    studentModalMode,
+    studentInfoTarget,
+    csvModalOpen,
+    yearbookModalState.open,
+    paperModalState.open,
+    boardModalState.open,
+    drawerStudentId,
+  ]);
+
+  const addToast = useCallback((title: string, message: string, variant: ToastVariant = 'info') => {
+    const id = makeId('toast');
+    setToasts((prev) => [...prev, { id, title, message, variant }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    if (auth.googleConfirmationNotice) {
+      addToast('Confirmation Email Sent', auth.googleConfirmationNotice, 'success');
+      auth.dismissGoogleConfirmationNotice();
+    }
+  }, [auth.googleConfirmationNotice, auth.dismissGoogleConfirmationNotice, addToast]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const refreshLiveArchive = useCallback(
+    async (showSuccessToast = false) => {
+      if (!auth.isConnected) return;
+      setIsSyncingArchive(true);
+      try {
+        const remote = await fetchFullArchive();
+        setArchive(remote);
+        if (showSuccessToast) {
+          addToast(
+            'Database Synced',
+            `Loaded ${remote.students.length} students, ${remote.yearbooks.length} yearbooks, and ${remote.schoolPapers.length} school papers.`,
+            'success'
+          );
+        }
+      } catch (err) {
+        addToast(
+          'Database Sync Failed',
+          err instanceof Error ? err.message : 'Unable to fetch archive records from Supabase.',
+          'error'
+        );
+      } finally {
+        setIsSyncingArchive(false);
+      }
+    },
+    [auth.isConnected, addToast]
+  );
+
+  useEffect(() => {
+    if (auth.isConnected) {
+      void refreshLiveArchive(false);
+    }
+  }, [auth.isConnected, refreshLiveArchive]);
+
+  const appendAuditLog = useCallback(
+    (
+      prevLogs: EditorialAuditLogDTO[],
+      action: string,
+      actionType: EditorialAuditLogDTO['action_type']
+    ): EditorialAuditLogDTO[] => [
+      {
+        id: makeId('log'),
+        actor_name: actorName,
+        action,
+        action_type: actionType,
+        created_at: new Date().toISOString(),
+      },
+      ...prevLogs,
+    ],
+    [actorName]
+  );
+
+  const availableSchoolYears = useMemo(() => {
+    const standardYears = [
+      '2010-2011',
+      '2011-2012',
+      '2012-2013',
+      '2013-2014',
+      '2014-2015',
+      '2015-2016',
+      '2016-2017',
+      '2017-2018',
+      '2018-2019',
+      '2019-2020',
+      '2020-2021',
+      '2021-2022',
+      '2022-2023',
+      '2023-2024',
+      '2024-2025',
+      '2025-2026',
+      '2026-2027',
+    ];
+    const years = new Set<string>(standardYears);
+    for (const st of archive.students) {
+      for (const rec of st.records) {
+        if (rec.school_year_graduated) years.add(rec.school_year_graduated);
+      }
+    }
+    for (const yb of archive.yearbooks) {
+      if (yb.school_year) years.add(yb.school_year);
+    }
+    return Array.from(years).sort((a, b) => a.localeCompare(b));
+  }, [archive.students, archive.yearbooks]);
+
+  const storageStats = useMemo(() => {
+    let totalKb = 0;
+    let totalPortraits = 0;
+    for (const st of archive.students) {
+      for (const rec of st.records) {
+        if (rec.photo_url) {
+          totalPortraits += 1;
+          totalKb += rec.photo_size_kb ?? 0;
+        }
+      }
+    }
+    return { totalKb, totalPortraits, quotaMb: 1024 };
+  }, [archive.students]);
+
+  const drawerStudent = useMemo(
+    () => archive.students.find((s) => s.id === drawerStudentId) ?? null,
+    [archive.students, drawerStudentId]
+  );
+
+  const handleNavigateDirectory = (preset?: Partial<DirectoryFilters>) => {
+    setDirectoryFilters({ ...DEFAULT_FILTERS, ...preset });
+    setActiveModule('directory');
+    triggerHydrationPulse();
+  };
+
+  const downloadCsvFile = (filename: string, rows: string[][]) => {
+    const escape = (val: string) =>
+      val.includes(',') || val.includes('"') || val.includes('\n') || val.includes('\r')
+        ? `"${val.replace(/"/g, '""')}"`
+        : val;
+
+    const csvString = `\uFEFF${rows.map((row) => row.map(escape).join(',')).join('\r\n')}`;
+    const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleConfirmCsvExport = async (
+    options: CsvExportOptions,
+    matched: Array<{ student: StudentWithRecordsDTO; record: AcademicRecordDTO }>,
+    filename: string
+  ) => {
+    const header = [
+      'First Name',
+      'Middle Initial',
+      'Last Name',
+      'Gender',
+      'Address',
+      'Phone Number',
+      'Department',
+      'Course/Strand',
+      'Year Level',
+      'Section',
+      'Department Student ID',
+      'School Year Graduated',
+      'Portrait Status',
+      'Portrait Size KB',
+    ];
+
+    const rows: string[][] = [header];
+    for (const { student: st, record: rec } of matched) {
+      const eligible = isGraduatingTier(rec.department, rec.year_level);
+      const statusLabel = !eligible
+        ? 'Locked (Non-Graduating)'
+        : rec.photo_url
+          ? 'JPEG Uploaded'
+          : 'Pending Portrait';
+      rows.push([
+        st.first_name,
+        st.middle_initial ?? '',
+        st.last_name,
+        st.gender ?? '',
+        st.address,
+        st.phone_number ?? '',
+        rec.department,
+        rec.course_or_strand ?? '',
+        rec.year_level,
+        rec.section ?? '',
+        rec.department_student_id,
+        rec.school_year_graduated ?? 'In Progress',
+        statusLabel,
+        rec.photo_size_kb != null ? String(rec.photo_size_kb) : '',
+      ]);
+    }
+
+    downloadCsvFile(filename, rows);
+
+    const scopeLabel =
+      options.mode === 'complete'
+        ? 'Complete Master List'
+        : `${options.level === 'ALL' ? 'Filtered' : options.level}${
+            options.listType === 'graduating' ? ' (Graduating)' : ''
+          }`;
+
+    setArchive((prev) => ({
+      ...prev,
+      auditLogs: appendAuditLog(
+        prev.auditLogs,
+        `Exported CSV (${scopeLabel}, ${matched.length} records): ${filename}`,
+        'CSV Import'
+      ),
+    }));
+
+    addToast(
+      'CSV Exported',
+      `Downloaded ${filename} (${matched.length} ${matched.length === 1 ? 'record' : 'records'}).`,
+      'success'
+    );
+  };
+
+  const handleExportMissingQueueCsv = (
+    queue: Array<{ student: StudentWithRecordsDTO; record: AcademicRecordDTO }>
+  ) => {
+    if (queue.length === 0) {
+      addToast('Queue Empty', 'No pending graduating portraits to export.', 'info');
+      return;
+    }
+    const header = [
+      'Department Student ID',
+      'Last Name',
+      'First Name',
+      'Middle Initial',
+      'Department',
+      'Year Level',
+      'SY Graduated',
+      'Phone Number',
+    ];
+    const rows = [
+      header,
+      ...queue.map(({ student, record }) => [
+        record.department_student_id,
+        student.last_name,
+        student.first_name,
+        student.middle_initial ?? '',
+        record.department,
+        record.year_level,
+        record.school_year_graduated ?? 'In Progress',
+        student.phone_number ?? '',
+      ]),
+    ];
+    downloadCsvFile('norminian-missing-portraits.csv', rows);
+    addToast('Queue Exported', `${queue.length} pending graduating records exported.`, 'success');
+  };
+
+  const handleStudentModalSubmit = async (payload: StudentModalSubmitPayload) => {
+    const nowIso = new Date().toISOString();
+
+    const duplicateExists = archive.students.some((st) =>
+      st.records.some(
+        (rec) =>
+          rec.id !== payload.recordId &&
+          rec.department === payload.department &&
+          rec.department_student_id.trim().toUpperCase() ===
+            payload.department_student_id.trim().toUpperCase()
+      )
+    );
+
+    if (duplicateExists) {
+      addToast(
+        'Duplicate Student ID',
+        `${payload.department_student_id} already exists in ${payload.department}.`,
+        'error'
+      );
+      return;
+    }
+
+    if (auth.isConnected) {
+      const eligibleForPhoto = isGraduatingTier(payload.department, payload.year_level);
+      const portraitToUpload = eligibleForPhoto ? payload.portraitOutput ?? null : null;
+
+      try {
+        if (payload.mode === 'create') {
+          let created = await createStudentInDb(
+            {
+              first_name: payload.first_name,
+              middle_initial: payload.middle_initial || null,
+              last_name: payload.last_name,
+              gender: payload.gender || null,
+              address: payload.address,
+              phone_number: payload.phone_number || null,
+              department: payload.department,
+              department_student_id: payload.department_student_id,
+              course_or_strand: payload.course_or_strand || null,
+              section: payload.section || null,
+              year_level: payload.year_level,
+              school_year_graduated: payload.school_year_graduated || null,
+            },
+            actorName
+          );
+          const createdRecord = created.records[0];
+          if (portraitToUpload && createdRecord) {
+            const uploaded = await uploadPortraitInDb(
+              created.id,
+              createdRecord.id,
+              portraitToUpload,
+              actorName
+            );
+            created = {
+              ...created,
+              records: created.records.map((r) =>
+                r.id === createdRecord.id
+                  ? { ...r, photo_url: uploaded.photo_url, photo_size_kb: uploaded.photo_size_kb }
+                  : r
+              ),
+            };
+          }
+          setArchive((prev) => ({
+            ...prev,
+            students: [created, ...prev.students],
+            auditLogs: appendAuditLog(
+              prev.auditLogs,
+              `Added ${payload.first_name} ${payload.last_name} (${payload.department_student_id}).`,
+              'Student Record'
+            ),
+          }));
+          addToast(
+            'Student Added',
+            `${payload.first_name} ${payload.last_name} saved to Supabase (${payload.department}).`,
+            'success'
+          );
+        } else if (payload.mode === 'edit' && payload.studentId && payload.recordId) {
+          let updated = await updateStudentInDb(
+            payload.studentId,
+            {
+              first_name: payload.first_name,
+              middle_initial: payload.middle_initial || null,
+              last_name: payload.last_name,
+              gender: payload.gender || null,
+              address: payload.address,
+              phone_number: payload.phone_number || null,
+              record_id: payload.recordId,
+              department: payload.department,
+              department_student_id: payload.department_student_id,
+              course_or_strand: payload.course_or_strand || null,
+              section: payload.section || null,
+              year_level: payload.year_level,
+              school_year_graduated: payload.school_year_graduated || null,
+            },
+            actorName
+          );
+          if (portraitToUpload) {
+            const uploaded = await uploadPortraitInDb(
+              payload.studentId,
+              payload.recordId,
+              portraitToUpload,
+              actorName
+            );
+            updated = {
+              ...updated,
+              records: updated.records.map((r) =>
+                r.id === payload.recordId
+                  ? { ...r, photo_url: uploaded.photo_url, photo_size_kb: uploaded.photo_size_kb }
+                  : r
+              ),
+            };
+          }
+          setArchive((prev) => ({
+            ...prev,
+            students: prev.students.map((st) => (st.id === updated.id ? updated : st)),
+            auditLogs: appendAuditLog(
+              prev.auditLogs,
+              `Updated academic stage ${payload.department_student_id} for ${payload.first_name} ${payload.last_name}.`,
+              'Student Record'
+            ),
+          }));
+          addToast('Record Updated', `Saved changes for ${payload.first_name} ${payload.last_name}.`, 'success');
+        } else if (payload.mode === 'add-level' && payload.studentId) {
+          let newRec = await addAcademicLevelInDb(
+            payload.studentId,
+            {
+              department: payload.department,
+              department_student_id: payload.department_student_id,
+              course_or_strand: payload.course_or_strand || null,
+              section: payload.section || null,
+              year_level: payload.year_level,
+              school_year_graduated: payload.school_year_graduated || null,
+            },
+            actorName
+          );
+          if (portraitToUpload) {
+            const uploaded = await uploadPortraitInDb(
+              payload.studentId,
+              newRec.id,
+              portraitToUpload,
+              actorName
+            );
+            newRec = {
+              ...newRec,
+              photo_url: uploaded.photo_url,
+              photo_size_kb: uploaded.photo_size_kb,
+            };
+          }
+          setArchive((prev) => ({
+            ...prev,
+            students: prev.students.map((st) =>
+              st.id === payload.studentId
+                ? { ...st, updated_at: nowIso, records: [...st.records, newRec] }
+                : st
+            ),
+            auditLogs: appendAuditLog(
+              prev.auditLogs,
+              `Linked ${payload.department} (${payload.year_level}, ${payload.department_student_id}) to ${payload.first_name} ${payload.last_name}.`,
+              'Student Record'
+            ),
+          }));
+          addToast(
+            'Academic Level Linked',
+            `Attached ${payload.department} (${payload.year_level}) to ${payload.first_name} ${payload.last_name}.`,
+            'success'
+          );
+        }
+        setStudentModalMode(null);
+      } catch (err) {
+        addToast(
+          'Save Failed',
+          err instanceof Error ? err.message : 'Unable to save student record to database.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    const offlineEligible = isGraduatingTier(payload.department, payload.year_level);
+    const offlinePortrait = offlineEligible ? payload.portraitOutput ?? null : null;
+
+    if (payload.mode === 'create') {
+      const studentId = makeId('st');
+      const newStudent: StudentWithRecordsDTO = {
+        id: studentId,
+        first_name: payload.first_name,
+        middle_initial: payload.middle_initial || null,
+        last_name: payload.last_name,
+        gender: payload.gender || null,
+        address: payload.address,
+        phone_number: payload.phone_number || null,
+        created_at: nowIso,
+        updated_at: nowIso,
+        records: [
+          {
+            id: makeId('rec'),
+            student_id: studentId,
+            department: payload.department,
+            department_student_id: payload.department_student_id,
+            course_or_strand: payload.course_or_strand || null,
+            section: payload.section || null,
+            year_level: payload.year_level,
+            school_year_graduated: payload.school_year_graduated || null,
+            photo_url: offlinePortrait ? offlinePortrait.dataUrl : null,
+            photo_size_kb: offlinePortrait ? offlinePortrait.compressedKb : null,
+            created_at: nowIso,
+            updated_at: nowIso,
+          },
+        ],
+      };
+
+      setArchive((prev) => ({
+        ...prev,
+        students: [newStudent, ...prev.students],
+        auditLogs: appendAuditLog(
+          prev.auditLogs,
+          `Added ${payload.first_name} ${payload.last_name} (${payload.department_student_id}).`,
+          'Student Record'
+        ),
+      }));
+      addToast(
+        'Student Added',
+        `${payload.first_name} ${payload.last_name} archived in ${payload.department}.`,
+        'success'
+      );
+    } else if (payload.mode === 'edit' && payload.studentId && payload.recordId) {
+      setArchive((prev) => ({
+        ...prev,
+        students: prev.students.map((st) => {
+          if (st.id !== payload.studentId) return st;
+          return {
+            ...st,
+            first_name: payload.first_name,
+            middle_initial: payload.middle_initial || null,
+            last_name: payload.last_name,
+            gender: payload.gender || null,
+            address: payload.address,
+            phone_number: payload.phone_number || null,
+            updated_at: nowIso,
+            records: st.records.map((rec) => {
+              if (rec.id !== payload.recordId) return rec;
+              const stillEligible = isGraduatingTier(payload.department, payload.year_level);
+              return {
+                ...rec,
+                department: payload.department,
+                department_student_id: payload.department_student_id,
+                course_or_strand: payload.course_or_strand || null,
+                section: payload.section || null,
+                year_level: payload.year_level,
+                school_year_graduated: payload.school_year_graduated || null,
+                photo_url: stillEligible
+                  ? offlinePortrait
+                    ? offlinePortrait.dataUrl
+                    : rec.photo_url
+                  : null,
+                photo_size_kb: stillEligible
+                  ? offlinePortrait
+                    ? offlinePortrait.compressedKb
+                    : rec.photo_size_kb
+                  : null,
+                updated_at: nowIso,
+              };
+            }),
+          };
+        }),
+        auditLogs: appendAuditLog(
+          prev.auditLogs,
+          `Updated academic stage ${payload.department_student_id} for ${payload.first_name} ${payload.last_name}.`,
+          'Student Record'
+        ),
+      }));
+      addToast('Record Updated', `Saved changes for ${payload.first_name} ${payload.last_name}.`, 'success');
+    } else if (payload.mode === 'add-level' && payload.studentId) {
+      const newRecord: AcademicRecordDTO = {
+        id: makeId('rec'),
+        student_id: payload.studentId,
+        department: payload.department,
+        department_student_id: payload.department_student_id,
+        course_or_strand: payload.course_or_strand || null,
+        section: payload.section || null,
+        year_level: payload.year_level,
+        school_year_graduated: payload.school_year_graduated || null,
+        photo_url: offlinePortrait ? offlinePortrait.dataUrl : null,
+        photo_size_kb: offlinePortrait ? offlinePortrait.compressedKb : null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      setArchive((prev) => ({
+        ...prev,
+        students: prev.students.map((st) =>
+          st.id === payload.studentId
+            ? { ...st, updated_at: nowIso, records: [...st.records, newRecord] }
+            : st
+        ),
+        auditLogs: appendAuditLog(
+          prev.auditLogs,
+          `Linked ${payload.department} (${payload.year_level}, ${payload.department_student_id}) to ${payload.first_name} ${payload.last_name}.`,
+          'Student Record'
+        ),
+      }));
+      addToast(
+        'Academic Level Linked',
+        `Attached ${payload.department} (${payload.year_level}) to ${payload.first_name} ${payload.last_name}.`,
+        'success'
+      );
+    }
+
+    setStudentModalMode(null);
+  };
+
+  const handleCommitCsvImport = async (rows: CsvPreviewRow[]) => {
+    if (auth.isConnected) {
+      try {
+        const res = await commitCsvRowsInDb(rows, actorName);
+        setArchive((prev) => ({
+          ...prev,
+          students: res.students,
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `Imported CSV rows (${res.newProfilesCount} new profiles, ${res.linkedAlumniCount} linked alumni).`,
+            'CSV Import'
+          ),
+        }));
+        setCsvModalOpen(false);
+        addToast(
+          'CSV Roster Imported',
+          `${res.newProfilesCount} new profiles created and ${res.linkedAlumniCount} existing alumni linked in Supabase.`,
+          'success'
+        );
+      } catch (err) {
+        addToast(
+          'CSV Import Failed',
+          err instanceof Error ? err.message : 'Failed to commit CSV roster to Supabase.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let linkedCount = 0;
+    let createdCount = 0;
+
+    setArchive((prev) => {
+      const nextStudents = [...prev.students];
+
+      for (const row of rows) {
+        const identityKey = `${row.first_name.trim().toLowerCase()}|${(
+          row.middle_initial ?? ''
+        )
+          .trim()
+          .toLowerCase()}|${row.last_name.trim().toLowerCase()}`;
+
+        const existingIndex = nextStudents.findIndex(
+          (st) =>
+            `${st.first_name.trim().toLowerCase()}|${(st.middle_initial ?? '')
+              .trim()
+              .toLowerCase()}|${st.last_name.trim().toLowerCase()}` === identityKey
+        );
+
+        if (existingIndex >= 0) {
+          const target = nextStudents[existingIndex];
+          const newRec: AcademicRecordDTO = {
+            id: makeId('rec'),
+            student_id: target.id,
+            department: row.department,
+            department_student_id: row.department_student_id,
+            course_or_strand: row.course_or_strand || null,
+            year_level: row.year_level,
+            school_year_graduated: row.school_year_graduated || null,
+            photo_url: null,
+            photo_size_kb: null,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          nextStudents[existingIndex] = {
+            ...target,
+            updated_at: nowIso,
+            records: [...target.records, newRec],
+          };
+          linkedCount += 1;
+        } else {
+          const newId = makeId('st');
+          const newRec: AcademicRecordDTO = {
+            id: makeId('rec'),
+            student_id: newId,
+            department: row.department,
+            department_student_id: row.department_student_id,
+            course_or_strand: row.course_or_strand || null,
+            year_level: row.year_level,
+            school_year_graduated: row.school_year_graduated || null,
+            photo_url: null,
+            photo_size_kb: null,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          nextStudents.unshift({
+            id: newId,
+            first_name: row.first_name,
+            middle_initial: row.middle_initial || null,
+            last_name: row.last_name,
+            address: row.address || 'Cabadbaran City, Agusan del Norte',
+            phone_number: row.phone_number || null,
+            created_at: nowIso,
+            updated_at: nowIso,
+            records: [newRec],
+          });
+          createdCount += 1;
+        }
+      }
+
+      return {
+        ...prev,
+        students: nextStudents,
+        auditLogs: appendAuditLog(
+          prev.auditLogs,
+          `Imported ${rows.length} CSV rows (${createdCount} new profiles, ${linkedCount} linked alumni).`,
+          'CSV Import'
+        ),
+      };
+    });
+
+    setCsvModalOpen(false);
+    addToast(
+      'CSV Roster Imported',
+      `${createdCount} new profiles created and ${linkedCount} existing alumni linked.`,
+      'success'
+    );
+  };
+
+  const handleSavePortrait = async (recordId: string, output: CompressedPortraitOutput) => {
+    const nowIso = new Date().toISOString();
+    let label = recordId;
+
+    if (auth.isConnected) {
+      const ownerStudent =
+        portraitTarget?.student ??
+        archive.students.find((st) => st.records.some((r) => r.id === recordId));
+      if (!ownerStudent) {
+        addToast('Upload Failed', 'Unable to find student record for portrait upload.', 'error');
+        return;
+      }
+
+      try {
+        const uploaded = await uploadPortraitInDb(ownerStudent.id, recordId, output, actorName);
+        setArchive((prev) => ({
+          ...prev,
+          students: prev.students.map((st) => ({
+            ...st,
+            records: st.records.map((rec) => {
+              if (rec.id !== recordId) return rec;
+              label = `${st.first_name} ${st.last_name} (${rec.department_student_id})`;
+              return {
+                ...rec,
+                photo_url: uploaded.photo_url,
+                photo_size_kb: uploaded.photo_size_kb,
+                updated_at: nowIso,
+              };
+            }),
+          })),
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `Uploaded compressed JPEG portrait for ${label} (${output.originalKb} KB → ${uploaded.photo_size_kb} KB).`,
+            'Portrait'
+          ),
+        }));
+        setPortraitTarget(null);
+        addToast(
+          'Portrait Archived to Supabase',
+          `Compressed ${output.originalKb} KB → ${uploaded.photo_size_kb} KB (${output.width}×${output.height}px).`,
+          'success'
+        );
+      } catch (err) {
+        addToast(
+          'Portrait Upload Failed',
+          err instanceof Error ? err.message : 'Unable to upload portrait to Supabase Storage.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    setArchive((prev) => ({
+      ...prev,
+      students: prev.students.map((st) => ({
+        ...st,
+        records: st.records.map((rec) => {
+          if (rec.id !== recordId) return rec;
+          label = `${st.first_name} ${st.last_name} (${rec.department_student_id})`;
+          return {
+            ...rec,
+            photo_url: output.dataUrl,
+            photo_size_kb: output.compressedKb,
+            updated_at: nowIso,
+          };
+        }),
+      })),
+      auditLogs: appendAuditLog(
+        prev.auditLogs,
+        `Uploaded compressed JPEG portrait for ${label} (${output.originalKb} KB → ${output.compressedKb} KB).`,
+        'Portrait'
+      ),
+    }));
+
+    setPortraitTarget(null);
+    addToast(
+      'Portrait Archived',
+      `Compressed ${output.originalKb} KB → ${output.compressedKb} KB (${output.width}×${output.height}px).`,
+      'success'
+    );
+  };
+
+  const handleYearbookSubmit = async (payload: CreateYearbookPayload, existingId?: string) => {
+    if (auth.isConnected) {
+      try {
+        const saved = await saveYearbookInDb(payload, existingId, actorName);
+        setArchive((prev) => ({
+          ...prev,
+          yearbooks: existingId
+            ? prev.yearbooks.map((y) => (y.id === existingId ? saved : y))
+            : [saved, ...prev.yearbooks],
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `${existingId ? 'Updated' : 'Created'} Yearbook "${saved.title}" (${saved.status}).`,
+            'Yearbook'
+          ),
+        }));
+        setYearbookModalState({ open: false, editing: null });
+        addToast('Yearbook Saved', `${saved.title} (${saved.status}).`, 'success');
+      } catch (err) {
+        addToast(
+          'Yearbook Save Failed',
+          err instanceof Error ? err.message : 'Unable to save yearbook to Supabase.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    setArchive((prev) => {
+      const nextYearbooks = existingId
+        ? prev.yearbooks.map((y) => (y.id === existingId ? { ...y, ...payload, updated_at: nowIso } : y))
+        : [{ id: makeId('yb'), ...payload, created_at: nowIso }, ...prev.yearbooks];
+
+      return {
+        ...prev,
+        yearbooks: nextYearbooks,
+        auditLogs: appendAuditLog(
+          prev.auditLogs,
+          `${existingId ? 'Updated' : 'Created'} Yearbook "${payload.title}" (${payload.status}).`,
+          'Yearbook'
+        ),
+      };
+    });
+    setYearbookModalState({ open: false, editing: null });
+    addToast('Yearbook Saved', `${payload.title} (${payload.status}).`, 'success');
+  };
+
+  const handleSchoolPaperSubmit = async (payload: CreateSchoolPaperPayload, existingId?: string) => {
+    if (auth.isConnected) {
+      try {
+        const saved = await saveSchoolPaperInDb(payload, existingId, actorName);
+        setArchive((prev) => ({
+          ...prev,
+          schoolPapers: existingId
+            ? prev.schoolPapers.map((p) => (p.id === existingId ? saved : p))
+            : [saved, ...prev.schoolPapers],
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `${existingId ? 'Updated' : 'Logged'} ${saved.category} "${saved.title}" (${saved.volume_issue}).`,
+            'School Paper'
+          ),
+        }));
+        setPaperModalState({ open: false, editing: null });
+        addToast('Periodical Saved', `${saved.volume_issue} — ${saved.title}.`, 'success');
+      } catch (err) {
+        addToast(
+          'Periodical Save Failed',
+          err instanceof Error ? err.message : 'Unable to save school paper issue to Supabase.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    setArchive((prev) => {
+      const nextPapers: SchoolPaperDTO[] = existingId
+        ? prev.schoolPapers.map((p) =>
+            p.id === existingId
+              ? { ...p, ...payload, release_date: payload.release_date ?? null, updated_at: nowIso }
+              : p
+          )
+        : [
+            {
+              id: makeId('sp'),
+              ...payload,
+              release_date: payload.release_date ?? null,
+              created_at: nowIso,
+            },
+            ...prev.schoolPapers,
+          ];
+
+      return {
+        ...prev,
+        schoolPapers: nextPapers,
+        auditLogs: appendAuditLog(
+          prev.auditLogs,
+          `${existingId ? 'Updated' : 'Logged'} ${payload.category} "${payload.title}" (${payload.volume_issue}).`,
+          'School Paper'
+        ),
+      };
+    });
+    setPaperModalState({ open: false, editing: null });
+    addToast('Periodical Saved', `${payload.volume_issue} — ${payload.title}.`, 'success');
+  };
+
+  const handleBoardSubmit = async (payload: CreateBoardMemberPayload, existingId?: string) => {
+    if (auth.isConnected) {
+      try {
+        const saved = await saveBoardMemberInDb(payload, existingId, actorName);
+        setArchive((prev) => ({
+          ...prev,
+          boardMembers: existingId
+            ? prev.boardMembers.map((m) => (m.id === existingId ? saved : m))
+            : [saved, ...prev.boardMembers],
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `${existingId ? 'Updated RBAC permissions for' : 'Assigned'} ${saved.full_name} (${saved.role}).`,
+            'RBAC'
+          ),
+        }));
+        setBoardModalState({ open: false, editing: null });
+        addToast('Masthead Updated', `${saved.full_name} (${saved.role}).`, 'success');
+      } catch (err) {
+        addToast(
+          'Masthead Save Failed',
+          err instanceof Error ? err.message : 'Unable to save board member in Supabase.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    setArchive((prev) => {
+      const nextMembers: EditorialBoardDTO[] = existingId
+        ? prev.boardMembers.map((m) => (m.id === existingId ? { ...m, ...payload } : m))
+        : [{ id: makeId('eb'), ...payload }, ...prev.boardMembers];
+
+      return {
+        ...prev,
+        boardMembers: nextMembers,
+        auditLogs: appendAuditLog(
+          prev.auditLogs,
+          `${existingId ? 'Updated RBAC permissions for' : 'Assigned'} ${payload.full_name} (${payload.role}).`,
+          'RBAC'
+        ),
+      };
+    });
+    setBoardModalState({ open: false, editing: null });
+    addToast('Masthead Updated', `${payload.full_name} (${payload.role}).`, 'success');
+  };
+
+  const handleToggleMemberStatus = async (member: EditorialBoardDTO) => {
+    const nextStatus = member.status === 'Active' ? 'Suspended' : 'Active';
+
+    if (auth.isConnected) {
+      try {
+        const updated = await toggleBoardMemberStatusInDb(
+          member.id,
+          nextStatus,
+          member.full_name,
+          actorName
+        );
+        setArchive((prev) => ({
+          ...prev,
+          boardMembers: prev.boardMembers.map((m) => (m.id === member.id ? updated : m)),
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `Set Editorial Board status for ${member.full_name} to ${nextStatus}.`,
+            'RBAC'
+          ),
+        }));
+        addToast(
+          'Account Status Changed',
+          `${member.full_name} is now ${nextStatus}.`,
+          nextStatus === 'Active' ? 'success' : 'info'
+        );
+      } catch (err) {
+        addToast(
+          'Status Update Failed',
+          err instanceof Error ? err.message : 'Unable to update member status in Supabase.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    setArchive((prev) => ({
+      ...prev,
+      boardMembers: prev.boardMembers.map((m) =>
+        m.id === member.id ? { ...m, status: nextStatus } : m
+      ),
+      auditLogs: appendAuditLog(
+        prev.auditLogs,
+        `Set Editorial Board status for ${member.full_name} to ${nextStatus}.`,
+        'RBAC'
+      ),
+    }));
+    addToast(
+      'Account Status Changed',
+      `${member.full_name} is now ${nextStatus}.`,
+      nextStatus === 'Active' ? 'success' : 'info'
+    );
+  };
+
+  if (!auth.isAuthReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F6F8F6] text-[13.5px] font-medium text-ink-secondary">
+        Connecting to Norminian Publication Archive...
+      </div>
+    );
+  }
+
+  if (auth.requiresLogin) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <AuthPage
+          initialError={auth.authError}
+          onSignIn={auth.signIn}
+          onSignInWithGoogle={auth.signInWithGoogle}
+          onSignUpWithOtp={auth.signUpWithOtp}
+          onVerifySignUpOtp={auth.verifySignUpOtp}
+          onResendSignUpOtp={auth.resendSignUpOtp}
+        />
+        <ToastBanner toasts={toasts} onDismiss={dismissToast} />
+      </MotionConfig>
+    );
+  }
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <LayoutGroup>
+        <NormiPortalEntry phase={introPhase} />
+
+        <AppShell
+          introPhase={introPhase}
+          introRunKey={introRunKey}
+          activeModule={activeModule}
+          onSelectModule={handleSelectModule}
+          counts={{
+            students: archive.students.length,
+            yearbooks: archive.yearbooks.length,
+            schoolPapers: archive.schoolPapers.length,
+            boardMembers: archive.boardMembers.length,
+          }}
+          storageStats={storageStats}
+          searchValue={directoryFilters.search}
+          onSearchChange={(val) => {
+            setDirectoryFilters((prev) => ({ ...prev, search: val }));
+            if (val.trim() && activeModule !== 'directory') {
+              handleSelectModule('directory');
+            }
+          }}
+          onSearchSubmit={() => {
+            if (activeModule !== 'directory') {
+              handleSelectModule('directory');
+            }
+          }}
+          actorName={actorName}
+          actorRole={actorRole}
+          actorInitials={actorInitials}
+          userEmail={auth.userEmail}
+          isSupabaseConnected={auth.isConnected}
+          isSyncing={isSyncingArchive}
+          onRefreshArchive={() => void refreshLiveArchive(true)}
+          onSignOut={() => void auth.signOut()}
+          onExportCompleteCsv={() => setCsvExportModalOpen(true)}
+        >
+          <AnimatePresence mode="wait">
+            {isHydrating ? (
+              <motion.div
+                key={`skeleton-${activeModule}-${dashboardSyFilter}`}
+                initial={{ opacity: 0.4 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2, ease: EDITORIAL_EASE }}
+                className="space-y-6"
+              >
+                <div className="h-14 w-72 animate-pulse rounded-xl bg-surface border border-hairline" />
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <SkeletonMorphCard heightClass="h-32" />
+                  <SkeletonMorphCard heightClass="h-32" />
+                  <SkeletonMorphCard heightClass="h-32" />
+                  <SkeletonMorphCard heightClass="h-32" />
+                </div>
+                <SkeletonMorphCard heightClass="h-72" />
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                  <SkeletonMorphCard heightClass="h-64" className="lg:col-span-5" />
+                  <SkeletonMorphCard heightClass="h-64" className="lg:col-span-7" />
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                key={`hydrated-${activeModule}-${dashboardSyFilter}`}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.34, ease: EDITORIAL_EASE }}
+              >
+                {activeModule === 'dashboard' && (
+                  <DashboardView
+                    students={archive.students}
+                    yearbooks={archive.yearbooks}
+                    schoolPapers={archive.schoolPapers}
+                    auditLogs={archive.auditLogs}
+                    selectedSchoolYear={dashboardSyFilter}
+                    availableSchoolYears={availableSchoolYears}
+                    onChangeSchoolYear={handleChangeDashboardSy}
+                    onNavigateDirectory={handleNavigateDirectory}
+                    onNavigateYearbooks={() => handleSelectModule('yearbooks')}
+                    onNavigateSchoolPapers={() => handleSelectModule('school-papers')}
+                    onOpenCsvImport={() => setCsvModalOpen(true)}
+                    onOpenPortraitUpload={(student, record) =>
+                      setPortraitTarget({ student, record })
+                    }
+                    onOpenProgressionDrawer={(student) => setDrawerStudentId(student.id)}
+                    onExportMissingQueueCsv={handleExportMissingQueueCsv}
+                  />
+                )}
+
+                {activeModule === 'directory' && (
+                  <StudentsView
+                    students={archive.students}
+                    filters={directoryFilters}
+                    availableSchoolYears={availableSchoolYears}
+                    onUpdateFilters={(next) =>
+                      setDirectoryFilters((prev) => ({ ...prev, ...next }))
+                    }
+                    onResetFilters={() => setDirectoryFilters(DEFAULT_FILTERS)}
+                    onOpenAddStudent={() => setStudentModalMode({ type: 'create' })}
+                    onOpenEditStudent={(student, record) =>
+                      setStudentModalMode({ type: 'edit', student, record })
+                    }
+                    onOpenStudentInfo={(student, record) =>
+                      setStudentInfoTarget({ student, record })
+                    }
+                    onOpenCsvImport={() => setCsvModalOpen(true)}
+                    onOpenProgressionDrawer={(student) => setDrawerStudentId(student.id)}
+                  />
+                )}
+
+                {activeModule === 'yearbooks' && (
+                  <YearbooksView
+                    yearbooks={archive.yearbooks}
+                    students={archive.students}
+                    onOpenNewYearbook={() => setYearbookModalState({ open: true, editing: null })}
+                    onOpenEditYearbook={(yb) => setYearbookModalState({ open: true, editing: yb })}
+                    onInspectBatchRoster={(sy) =>
+                      handleNavigateDirectory({ schoolYear: sy, photoStatus: 'ALL' })
+                    }
+                  />
+                )}
+
+                {activeModule === 'school-papers' && (
+                  <SchoolPapersView
+                    schoolPapers={archive.schoolPapers}
+                    onOpenNewPaper={() => setPaperModalState({ open: true, editing: null })}
+                    onOpenEditPaper={(paper) => setPaperModalState({ open: true, editing: paper })}
+                  />
+                )}
+
+                {activeModule === 'editorial-board' && (
+                  <EditorialBoardView
+                    boardMembers={archive.boardMembers}
+                    onOpenAssignMember={() => setBoardModalState({ open: true, editing: null })}
+                    onOpenEditPermissions={(member) =>
+                      setBoardModalState({ open: true, editing: member })
+                    }
+                    onToggleMemberStatus={handleToggleMemberStatus}
+                  />
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </AppShell>
+
+        {/* Academic Progression Slide-Over Drawer */}
+        <ProgressionDrawer
+          student={drawerStudent}
+          onClose={() => setDrawerStudentId(null)}
+          onEditStudent={(student, record) =>
+            setStudentModalMode({ type: 'edit', student, record })
+          }
+          onAddNextLevel={(student) => setStudentModalMode({ type: 'add-level', student })}
+        />
+
+        {/* Modals */}
+        <StudentInfoModal
+          target={studentInfoTarget}
+          onClose={() => setStudentInfoTarget(null)}
+        />
+
+        <StudentModal
+          mode={studentModalMode}
+          availableSchoolYears={availableSchoolYears}
+          onClose={() => setStudentModalMode(null)}
+          onSubmit={handleStudentModalSubmit}
+        />
+
+        <CsvExportModal
+          open={csvExportModalOpen}
+          students={archive.students}
+          availableSchoolYears={availableSchoolYears}
+          onClose={() => setCsvExportModalOpen(false)}
+          onConfirmExport={handleConfirmCsvExport}
+        />
+
+        <CsvImportModal
+          open={csvModalOpen}
+          existingStudents={archive.students}
+          onClose={() => setCsvModalOpen(false)}
+          onCommitImport={handleCommitCsvImport}
+          onErrorToast={(title, msg) => addToast(title, msg, 'error')}
+        />
+
+        <PortraitUploadModal
+          target={portraitTarget}
+          onClose={() => setPortraitTarget(null)}
+          onSavePortrait={handleSavePortrait}
+          onErrorToast={(title, msg) => addToast(title, msg, 'error')}
+        />
+
+        <YearbookModal
+          open={yearbookModalState.open}
+          editing={yearbookModalState.editing}
+          onClose={() => setYearbookModalState({ open: false, editing: null })}
+          onSubmit={handleYearbookSubmit}
+        />
+
+        <SchoolPaperModal
+          open={paperModalState.open}
+          editing={paperModalState.editing}
+          onClose={() => setPaperModalState({ open: false, editing: null })}
+          onSubmit={handleSchoolPaperSubmit}
+        />
+
+        <BoardMemberModal
+          open={boardModalState.open}
+          editing={boardModalState.editing}
+          onClose={() => setBoardModalState({ open: false, editing: null })}
+          onSubmit={handleBoardSubmit}
+        />
+
+        <ToastBanner toasts={toasts} onDismiss={dismissToast} />
+      </LayoutGroup>
+    </MotionConfig>
+  );
+}
+
+export default App;

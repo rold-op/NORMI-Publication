@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" preserveAspectRatio="xMidYMid meet" fill="none" role="img" aria-label="Northern Mindanao Colleges, Inc. 1946 Institutional Seal">
+  <defs>
+    <path id="normiTopArcColor" d="M 22,100 A 78,78 0 1,1 178,100" />
+    <path id="normiBottomArcColor" d="M 18,106 A 82,82 0 0,0 182,106" />
+  </defs>
+  <circle cx="100" cy="100" r="96.5" fill="#16542B" stroke="#E5A00D" stroke-width="3" />
+  <circle cx="100" cy="100" r="91.5" stroke="#FAF9F6" stroke-width="1.4" stroke-opacity="0.9" />
+  <circle cx="100" cy="100" r="67" fill="#17582d" stroke="#E5A00D" stroke-width="1.8" />
+  <text fill="#FAF9F6" font-family="Geist, -apple-system, sans-serif" font-size="9.2" font-weight="700" letter-spacing="1.2">
+    <textPath href="#normiTopArcColor" startOffset="50%" text-anchor="middle">NORTHERN MINDANAO COLLEGES, INC.</textPath>
+  </text>
+  <text fill="#F59E0B" font-family="Geist, -apple-system, sans-serif" font-size="10.5" font-weight="800" letter-spacing="2.2">
+    <textPath href="#normiBottomArcColor" startOffset="50%" text-anchor="middle">★ NORMI ★</textPath>
+  </text>
+  <!-- Central Equilateral Triangle -->
+  <polygon points="100,40 150,126 50,126" fill="none" stroke="#FAF9F6" stroke-width="2" stroke-linejoin="round" />
+  <!-- Fluted Classical Torch & Three-Tongued Flame -->
+  <path d="M100 50 C106 58, 108 66, 100 73 C92 66, 94 58, 100 50 Z" fill="#F97316" />
+  <path d="M94 59 C96 63, 96 68, 99 72 C93 70, 91 64, 94 59 Z" fill="#F59E0B" />
+  <path d="M106 59 C104 63, 104 68, 101 72 C107 70, 109 64, 106 59 Z" fill="#F59E0B" />
+  <rect x="94" y="73" width="12" height="4" rx="1.5" fill="#E5A00D" />
+  <path d="M96.5 77 L103.5 77 L102 99 L98 99 Z" fill="#FAF9F6" />
+  <!-- Layered Open Book -->
+  <path d="M68 102 Q84 95 100 103 Q116 95 132 102 L132 119 Q116 112 100 120 Q84 112 68 119 Z" fill="#FAF9F6" stroke="#16542B" stroke-width="1.5" />
+  <line x1="100" y1="103" x2="100" y2="120" stroke="#16542B" stroke-width="1.6" />
+  <!-- 1946 & Twin Crossed Laurel Branches -->
+  <text x="100" y="140" text-anchor="middle" fill="#F59E0B" font-family="Geist, -apple-system, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.6">1946</text>
+  <path d="M74 146 Q88 152 100 148 Q112 152 126 146" stroke="#FAF9F6" stroke-width="1.6" stroke-linecap="round" fill="none" />
+  <path d="M80 150 Q92 146 100 151 Q108 146 120 150" stroke="#E5A00D" stroke-width="1.3" stroke-linecap="round" fill="none" />
+</svg>

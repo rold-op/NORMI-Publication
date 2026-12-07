@@ -1,0 +1,295 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Session, User } from '@supabase/supabase-js';
+import type { EditorialBoardDTO } from '@api/contracts/editorialBoard.contract';
+import { isSupabaseFrontendConfigured, supabaseClient } from '../lib/supabaseClient';
+
+export interface GoogleConfirmationResult {
+  sent: boolean;
+  alreadySent: boolean;
+  email: string;
+  deliveryChannel?: string;
+}
+
+export interface AuthState {
+  isConfigured: boolean;
+  isAuthReady: boolean;
+  isConnected: boolean;
+  requiresLogin: boolean;
+  session: Session | null;
+  user: User | null;
+  userEmail: string | null;
+  userFullName: string | null;
+  authProvider: string | null;
+  authError: string | null;
+  activeMember: EditorialBoardDTO | null;
+  googleConfirmationNotice: string | null;
+  dismissGoogleConfirmationNotice: () => void;
+  signIn: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
+  signUpWithOtp: (fullName: string, email: string, password: string) => Promise<{ hasSession: boolean }>;
+  verifySignUpOtp: (email: string, token: string) => Promise<void>;
+  resendSignUpOtp: (email: string) => Promise<void>;
+  signOut: () => Promise<void>;
+}
+
+export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
+  const [session, setSession] = useState<Session | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(!isSupabaseFrontendConfigured);
+  const [googleConfirmationNotice, setGoogleConfirmationNotice] = useState<string | null>(null);
+  const [authError] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    return (
+      params.get('error_description') ||
+      hashParams.get('error_description') ||
+      params.get('error') ||
+      hashParams.get('error') ||
+      null
+    );
+  });
+  const googleConfirmTriggeredRef = useRef<string | null>(null);
+
+  const triggerGoogleConfirmationIfNeeded = useCallback(async (signedInUser: User) => {
+    if (!supabaseClient) return;
+    const provider = signedInUser.app_metadata?.provider;
+    if (provider !== 'google' || !signedInUser.email) return;
+    if (googleConfirmTriggeredRef.current === signedInUser.id) return;
+
+    googleConfirmTriggeredRef.current = signedInUser.id;
+    try {
+      const { data, error } = await supabaseClient.functions.invoke<GoogleConfirmationResult>(
+        'send-google-confirmation'
+      );
+      if (!error && data && !data.alreadySent) {
+        setGoogleConfirmationNotice(
+          `A confirmation email has been sent to ${data.email} for your Google sign-in.`
+        );
+      }
+    } catch {
+      // Non-blocking: user remains authenticated even if email dispatch is unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!supabaseClient) {
+      setIsAuthReady(true);
+      return;
+    }
+
+    supabaseClient.auth
+      .getSession()
+      .then(({ data }) => {
+        const activeSession = data.session ?? null;
+        setSession(activeSession);
+        if (!activeSession) {
+          if (window.location.pathname !== '/login') {
+            window.history.replaceState(null, '', '/login');
+          }
+        } else {
+          if (window.location.pathname === '/login') {
+            window.history.replaceState(null, '', '/');
+          }
+          void triggerGoogleConfirmationIfNeeded(activeSession.user);
+        }
+      })
+      .finally(() => {
+        setIsAuthReady(true);
+      });
+
+    const { data: sub } = supabaseClient.auth.onAuthStateChange((event, nextSession) => {
+      const activeSession = nextSession ?? null;
+      setSession(activeSession);
+      setIsAuthReady(true);
+
+      if (activeSession && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) {
+        if (window.location.pathname === '/login') {
+          window.history.replaceState(null, '', '/');
+        }
+        void triggerGoogleConfirmationIfNeeded(activeSession.user);
+      }
+
+      if (!activeSession || event === 'SIGNED_OUT') {
+        googleConfirmTriggeredRef.current = null;
+        setGoogleConfirmationNotice(null);
+        if (window.location.pathname !== '/login') {
+          window.history.replaceState(null, '', '/login');
+        }
+      }
+    });
+
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+  }, [triggerGoogleConfirmationIfNeeded]);
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    if (!supabaseClient) {
+      throw new Error('Supabase client is not configured.');
+    }
+    const { data, error } = await supabaseClient.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+    if (!data.session) {
+      throw new Error('Check your email and confirm your account before logging in.');
+    }
+    setSession(data.session);
+    if (window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (!supabaseClient) {
+      throw new Error('Supabase client is not configured.');
+    }
+    const { error } = await supabaseClient.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'select_account',
+        },
+      },
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+  }, []);
+
+  const signUpWithOtp = useCallback(async (fullName: string, email: string, password: string) => {
+    if (!supabaseClient) {
+      throw new Error('Supabase client is not configured.');
+    }
+    const { data, error } = await supabaseClient.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        data: {
+          full_name: fullName.trim(),
+        },
+      },
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+    // Supabase returns an obfuscated empty identities array if the email is already registered
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new Error('An account with this email is already registered. Please sign in instead.');
+    }
+    // Never redirect to the dashboard if data.session is null (email confirmation required)
+    if (!data.session) {
+      return { hasSession: false };
+    }
+    setSession(data.session);
+    if (window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
+    return { hasSession: true };
+  }, []);
+
+  const verifySignUpOtp = useCallback(async (email: string, token: string) => {
+    if (!supabaseClient) {
+      throw new Error('Supabase client is not configured.');
+    }
+    const cleanedToken = token.replace(/\D/g, '').slice(0, 6);
+    if (cleanedToken.length !== 6) {
+      throw new Error('Please enter the complete 6-digit verification code.');
+    }
+
+    const { data, error } = await supabaseClient.auth.verifyOtp({
+      email: email.trim(),
+      token: cleanedToken,
+      type: 'signup',
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    // Record verified profile row before signing out so user logs in cleanly with their new credentials
+    if (data.user?.id && data.user.email) {
+      const nowIso = new Date().toISOString();
+      await supabaseClient.from('user_profiles').upsert(
+        {
+          id: data.user.id,
+          email: data.user.email,
+          full_name: (data.user.user_metadata?.full_name as string | undefined) ?? null,
+          auth_provider: 'email',
+          email_verified_at: nowIso,
+          updated_at: nowIso,
+        },
+        { onConflict: 'id' }
+      );
+    }
+
+    // Sign out temporary session so the user proceeds to log in with their registered email & password
+    await supabaseClient.auth.signOut();
+  }, []);
+
+  const resendSignUpOtp = useCallback(async (email: string) => {
+    if (!supabaseClient) {
+      throw new Error('Supabase client is not configured.');
+    }
+    const { error } = await supabaseClient.auth.resend({
+      type: 'signup',
+      email: email.trim(),
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+  }, []);
+
+  const signOut = useCallback(async () => {
+    if (!supabaseClient) return;
+    const { error } = await supabaseClient.auth.signOut();
+    if (error) {
+      throw new Error(error.message);
+    }
+    setSession(null);
+    if (window.location.pathname !== '/login') {
+      window.history.replaceState(null, '', '/login');
+    }
+  }, []);
+
+  const user = session?.user ?? null;
+  const userEmail = user?.email ?? null;
+  const userFullName =
+    (user?.user_metadata?.full_name as string | undefined) ||
+    (user?.user_metadata?.name as string | undefined) ||
+    null;
+  const authProvider = (user?.app_metadata?.provider as string | undefined) ?? null;
+
+  const matchedMember =
+    (userEmail
+      ? boardMembers.find((m) => m.email.toLowerCase() === userEmail.toLowerCase())
+      : null) ??
+    boardMembers.find((m) => m.is_admin && m.status === 'Active') ??
+    null;
+
+  return {
+    isConfigured: isSupabaseFrontendConfigured,
+    isAuthReady,
+    isConnected: isSupabaseFrontendConfigured && Boolean(session),
+    requiresLogin: isSupabaseFrontendConfigured && isAuthReady && !session,
+    session,
+    user,
+    userEmail,
+    userFullName,
+    authProvider,
+    authError,
+    activeMember: matchedMember,
+    googleConfirmationNotice,
+    dismissGoogleConfirmationNotice: () => setGoogleConfirmationNotice(null),
+    signIn,
+    signInWithGoogle,
+    signUpWithOtp,
+    verifySignUpOtp,
+    resendSignUpOtp,
+    signOut,
+  };
+}

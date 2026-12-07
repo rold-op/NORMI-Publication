@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" preserveAspectRatio="xMidYMid meet" fill="none" role="img" aria-label="Norminian Publication Press Crest">
+  <defs>
+    <path id="pubTopArc" d="M 24,100 A 76,76 0 1,1 176,100" />
+    <path id="pubBottomArc" d="M 18,106 A 82,82 0 0,0 182,106" />
+  </defs>
+  <circle cx="100" cy="100" r="96" fill="#FFFFFF" stroke="#1E293B" stroke-width="3.2" />
+  <circle cx="100" cy="100" r="89" stroke="#1E293B" stroke-width="1.4" />
+  <circle cx="100" cy="100" r="66" fill="#FAF9F6" stroke="#1E293B" stroke-width="1.4" />
+  <text fill="#1E293B" font-family="Geist, -apple-system, sans-serif" font-size="10.5" font-weight="800" letter-spacing="1.8">
+    <textPath href="#pubTopArc" startOffset="50%" text-anchor="middle">NORMINIAN PUBLICATION</textPath>
+  </text>
+  <text fill="#16542B" font-family="Geist, -apple-system, sans-serif" font-size="8.2" font-weight="700" letter-spacing="1.4">
+    <textPath href="#pubBottomArc" startOffset="50%" text-anchor="middle">OFFICIAL NORMINIAN PUBLICATION</textPath>
+  </text>
+  <!-- Warm Sun Disc -->
+  <circle cx="100" cy="94" r="34" fill="#F59E0B" />
+  <!-- Kneeling Photojournalist Silhouette with Telephoto Lens & Tripod -->
+  <circle cx="94" cy="80" r="7.5" fill="#1E293B" />
+  <path d="M84 94 C84 88, 98 87, 102 95 L100 112 L112 118 L108 124 L92 118 L82 124 L78 118 L86 108 Z" fill="#1E293B" />
+  <rect x="98" y="83" width="24" height="7" rx="2" fill="#1E293B" />
+  <rect x="122" y="81.5" width="7" height="10" rx="1.5" fill="#16542B" />
+  <line x1="112" y1="90" x2="104" y2="128" stroke="#1E293B" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="112" y1="90" x2="114" y2="129" stroke="#1E293B" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="112" y1="90" x2="124" y2="128" stroke="#1E293B" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Mini Camera Badge (Left) & Miniature NORMI Seal (Right) -->
+  <circle cx="52" cy="100" r="11" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.5" />
+  <rect x="46.5" y="96.5" width="11" height="7.5" rx="1.5" fill="#FFFFFF" />
+  <circle cx="52" cy="100.2" r="2.2" fill="#F59E0B" />
+  <circle cx="148" cy="100" r="11" fill="#16542B" stroke="#F59E0B" stroke-width="1.5" />
+  <polygon points="148,93 154,104 142,104" fill="none" stroke="#FAF9F6" stroke-width="1.2" />
+  <circle cx="148" cy="98" r="1.8" fill="#F59E0B" />
+</svg>
