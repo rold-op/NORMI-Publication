@@ -7,6 +7,10 @@ export const isBackendApiConfigured = Boolean(
 );
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (!isBackendApiConfigured) {
+    throw new TypeError('Backend API URL is not configured; falling back to Supabase direct client.');
+  }
+
   const headers = new Headers(init.headers);
 
   if (supabaseClient) {
