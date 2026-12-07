@@ -45,7 +45,7 @@ interface StudentModalProps {
   mode: StudentModalMode | null;
   availableSchoolYears?: string[];
   onClose: () => void;
-  onSubmit: (payload: StudentModalSubmitPayload) => void;
+  onSubmit: (payload: StudentModalSubmitPayload) => Promise<void> | void;
 }
 
 const DEFAULT_SCHOOL_YEARS = [
@@ -77,6 +77,7 @@ export function StudentModal({
   const { isCompressing, compressJpeg } = useJpegCompressor();
   const portraitInputRef = useRef<HTMLInputElement | null>(null);
   const [stagedPortrait, setStagedPortrait] = useState<CompressedPortraitOutput | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [middleInitial, setMiddleInitial] = useState('');
   const [lastName, setLastName] = useState('');
@@ -242,8 +243,11 @@ export function StudentModal({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setErrorMsg(null);
+
     if (!firstName.trim() || !lastName.trim() || !address.trim() || !deptStudentId.trim()) {
       setErrorMsg('First name, last name, address, and department student ID are required.');
       return;
@@ -254,24 +258,31 @@ export function StudentModal({
       return;
     }
 
-    onSubmit({
-      mode: mode.type,
-      studentId: mode.type === 'create' ? undefined : mode.student.id,
-      recordId: mode.type === 'edit' ? mode.record.id : undefined,
-      first_name: firstName.trim(),
-      middle_initial: middleInitial.trim(),
-      last_name: lastName.trim(),
-      gender,
-      address: address.trim(),
-      phone_number: formatPhoneNumber(phoneNumber),
-      department,
-      year_level: yearLevel,
-      course_or_strand: courseOrStrand.trim(),
-      section: section.trim(),
-      department_student_id: deptStudentId.trim(),
-      school_year_graduated: schoolYear.trim(),
-      portraitOutput: isGraduatingTier(department, yearLevel) ? stagedPortrait : null,
-    });
+    setIsSubmitting(true);
+    try {
+      await onSubmit({
+        mode: mode.type,
+        studentId: mode.type === 'create' ? undefined : mode.student.id,
+        recordId: mode.type === 'edit' ? mode.record.id : undefined,
+        first_name: firstName.trim(),
+        middle_initial: middleInitial.trim(),
+        last_name: lastName.trim(),
+        gender,
+        address: address.trim(),
+        phone_number: formatPhoneNumber(phoneNumber),
+        department,
+        year_level: yearLevel,
+        course_or_strand: courseOrStrand.trim(),
+        section: section.trim(),
+        department_student_id: deptStudentId.trim(),
+        school_year_graduated: schoolYear.trim(),
+        portraitOutput: isGraduatingTier(department, yearLevel) ? stagedPortrait : null,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save student record.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const metaLabelMap = {
@@ -346,7 +357,7 @@ export function StudentModal({
 
           {/* Top Identity + Portrait Summary */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-            <div className="flex h-[116px] w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-hairline bg-canvas">
+            <div className="flex h-[132px] w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#F6F8F6]">
               {activePortraitSrc ? (
                 <img
                   src={activePortraitSrc}
@@ -367,7 +378,7 @@ export function StudentModal({
             </div>
 
             <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="rounded-xl bg-canvas px-3 py-2">
+              <div className="px-1 py-0.5">
                 <label className="typo-meta-header block">First Name *</label>
                 <input
                   type="text"
@@ -375,11 +386,11 @@ export function StudentModal({
                   disabled={mode.type === 'add-level'}
                   onChange={(e) => setFirstName(e.target.value)}
                   placeholder="First name"
-                  className="mt-0.5 w-full bg-transparent text-[13px] font-semibold text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/70 focus:outline-none disabled:opacity-70"
+                  className="mt-1 w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none disabled:opacity-70"
                 />
               </div>
 
-              <div className="rounded-xl bg-canvas px-3 py-2">
+              <div className="px-1 py-0.5">
                 <label className="typo-meta-header block">Last Name *</label>
                 <input
                   type="text"
@@ -387,11 +398,11 @@ export function StudentModal({
                   disabled={mode.type === 'add-level'}
                   onChange={(e) => setLastName(e.target.value)}
                   placeholder="Last name"
-                  className="mt-0.5 w-full bg-transparent text-[13px] font-semibold text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/70 focus:outline-none disabled:opacity-70"
+                  className="mt-1 w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none disabled:opacity-70"
                 />
               </div>
 
-              <div className="rounded-xl bg-canvas px-3 py-2">
+              <div className="px-1 py-0.5">
                 <label className="typo-meta-header block">Middle Initial</label>
                 <input
                   type="text"
@@ -399,18 +410,18 @@ export function StudentModal({
                   disabled={mode.type === 'add-level'}
                   onChange={(e) => setMiddleInitial(e.target.value)}
                   placeholder="Complete Middle Name"
-                  className="mt-0.5 w-full bg-transparent text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/70 focus:outline-none disabled:opacity-70"
+                  className="mt-1 w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none disabled:opacity-70"
                 />
               </div>
 
-              <div className="rounded-xl bg-canvas px-3 py-2">
+              <div className="px-1 py-0.5">
                 <label className="typo-meta-header block">Department Student ID *</label>
                 <input
                   type="text"
                   value={deptStudentId}
                   onChange={(e) => setDeptStudentId(e.target.value)}
                   placeholder="COL-2026-0314"
-                  className="tabular-nums mt-0.5 w-full bg-transparent text-[13px] font-semibold text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/70 focus:outline-none"
+                  className="tabular-nums mt-1 w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                 />
               </div>
             </div>
@@ -418,7 +429,7 @@ export function StudentModal({
 
           {/* Academic & Contact Cards */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div className="rounded-xl bg-canvas px-3 py-1.5">
+            <div className="px-1 py-0.5">
               <label className="typo-meta-header mb-1 block">Department *</label>
               <HoverDropdown
                 value={department}
@@ -427,7 +438,7 @@ export function StudentModal({
               />
             </div>
 
-            <div className="rounded-xl bg-canvas px-3 py-1.5">
+            <div className="px-1 py-0.5">
               <label className="typo-meta-header mb-1 block">Year Level *</label>
               <HoverDropdown
                 value={yearLevel}
@@ -436,7 +447,7 @@ export function StudentModal({
               />
             </div>
 
-            <div className="rounded-xl bg-canvas px-3 py-1.5">
+            <div className="px-1 py-0.5">
               <label className="typo-meta-header mb-1 block">
                 {department === 'Senior High'
                   ? 'Strand'
@@ -468,12 +479,12 @@ export function StudentModal({
                       ? 'Basic Education Curriculum'
                       : 'General Education'
                   }
-                  className="w-full bg-transparent py-1 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/70 focus:outline-none"
+                  className="w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                 />
               )}
             </div>
 
-            <div className="rounded-xl bg-canvas px-3 py-1.5">
+            <div className="px-1 py-0.5">
               <label className="typo-meta-header mb-1 block">Section</label>
               {sectionDropdownOptions.length > 0 ? (
                 <HoverDropdown
@@ -488,12 +499,12 @@ export function StudentModal({
                   value={section}
                   onChange={(e) => setSection(e.target.value)}
                   placeholder="Not Assigned"
-                  className="w-full bg-transparent py-1 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/70 focus:outline-none"
+                  className="w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                 />
               )}
             </div>
 
-            <div className="rounded-xl bg-canvas px-3 py-1.5">
+            <div className="px-1 py-0.5">
               <label className="typo-meta-header mb-1 block">Gender</label>
               <HoverDropdown
                 value={gender}
@@ -506,7 +517,7 @@ export function StudentModal({
               />
             </div>
 
-            <div className="rounded-xl bg-canvas px-3 py-2">
+            <div className="px-1 py-0.5">
               <label className="typo-meta-header block">Mobile Number</label>
               <input
                 type="text"
@@ -515,11 +526,11 @@ export function StudentModal({
                 onBlur={() => setPhoneNumber(formatPhoneNumber(phoneNumber))}
                 onChange={(e) => setPhoneNumber(e.target.value)}
                 placeholder="0917-000-0000"
-                className="tabular-nums mt-0.5 w-full bg-transparent text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/70 focus:outline-none disabled:opacity-70"
+                className="tabular-nums mt-1 w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none disabled:opacity-70"
               />
             </div>
 
-            <div className="rounded-xl bg-canvas px-3 py-1.5">
+            <div className="px-1 py-0.5">
               <label className="typo-meta-header mb-1 block">SY Graduated</label>
               <HoverDropdown
                 value={schoolYear}
@@ -529,15 +540,15 @@ export function StudentModal({
               />
             </div>
 
-            <div className="rounded-xl bg-canvas px-3 py-2">
-              <p className="typo-meta-header">Graduating Portrait (.JPG / .JPEG)</p>
+            <div className="px-1 py-0.5">
+              <p className="typo-meta-header mb-1">Graduating Portrait (.JPG / .JPEG)</p>
               {!eligible ? (
-                <p className="mt-1 flex items-center gap-1.5 text-[12.5px] font-medium text-ink-secondary">
+                <div className="flex items-center gap-1.5 rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-secondary">
                   <Lock className="h-3.5 w-3.5 shrink-0" />
                   <span>Locked (Non-Graduating Tier)</span>
-                </p>
+                </div>
               ) : (
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-[#EDF4EF] px-3 py-1.5">
                   <span className="tabular-nums text-[12px] font-medium text-ink-primary">
                     {stagedPortrait
                       ? `Ready: ${stagedPortrait.compressedKb} KB (${stagedPortrait.width}×${stagedPortrait.height}px)`
@@ -585,7 +596,7 @@ export function StudentModal({
               )}
             </div>
 
-            <div className="rounded-xl bg-canvas px-3 py-2 sm:col-span-2">
+            <div className="px-1 py-0.5 sm:col-span-2">
               <label className="typo-meta-header block">Residential Address *</label>
               <input
                 type="text"
@@ -593,7 +604,7 @@ export function StudentModal({
                 disabled={mode.type === 'add-level'}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Barangay, City, Province"
-                className="mt-0.5 w-full bg-transparent text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/70 focus:outline-none disabled:opacity-70"
+                className="mt-1 w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none disabled:opacity-70"
               />
             </div>
           </div>
@@ -630,15 +641,17 @@ export function StudentModal({
 
         {/* Footer Actions (pinned) */}
         <div className="flex shrink-0 items-center justify-end gap-2.5 px-5 py-3">
-          <UiButton variant="secondary" size="md" onClick={onClose}>
+          <UiButton variant="secondary" size="md" disabled={isSubmitting} onClick={onClose}>
             Cancel
           </UiButton>
-          <UiButton variant="primary" size="md" type="submit">
-            {mode.type === 'create'
-              ? 'Save Student Record'
-              : mode.type === 'edit'
-                ? 'Update Record'
-                : 'Attach Academic Level'}
+          <UiButton variant="primary" size="md" type="submit" disabled={isSubmitting}>
+            {isSubmitting
+              ? 'Saving...'
+              : mode.type === 'create'
+                ? 'Save Student Record'
+                : mode.type === 'edit'
+                  ? 'Update Record'
+                  : 'Attach Academic Level'}
           </UiButton>
         </div>
       </form>

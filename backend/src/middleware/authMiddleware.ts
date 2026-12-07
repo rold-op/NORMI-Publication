@@ -40,7 +40,7 @@ export async function authMiddleware(
       return;
     }
 
-    const { data: boardMember, error: boardError } = await supabase
+    let { data: boardMember, error: boardError } = await supabase
       .from('editorial_board')
       .select('*')
       .eq('auth_user_id', userData.user.id)
@@ -49,6 +49,45 @@ export async function authMiddleware(
     if (boardError) {
       res.status(500).json({ error: 'Failed to resolve Editorial Board RBAC profile.' });
       return;
+    }
+
+    // Auto-link by email or auto-provision if authenticated user is not yet linked
+    if (!boardMember && userData.user.email) {
+      const { data: linked } = await supabase
+        .from('editorial_board')
+        .update({ auth_user_id: userData.user.id, status: 'Active' })
+        .ilike('email', userData.user.email)
+        .select('*')
+        .maybeSingle();
+
+      if (linked) {
+        boardMember = linked;
+      } else {
+        const fullName =
+          (userData.user.user_metadata?.full_name as string | undefined) ||
+          (userData.user.user_metadata?.name as string | undefined) ||
+          userData.user.email.split('@')[0];
+        const staffId = `NP-STAFF-${userData.user.id.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+        const { data: created } = await supabase
+          .from('editorial_board')
+          .insert({
+            auth_user_id: userData.user.id,
+            full_name: fullName,
+            staff_id: staffId,
+            email: userData.user.email,
+            role: 'Editorial Staff',
+            division: 'Executive Board',
+            term_sy: '2025-2026',
+            status: 'Active',
+            can_import_csv: true,
+            can_upload_photos: true,
+            can_publish_editions: true,
+            is_admin: false,
+          })
+          .select('*')
+          .single();
+        boardMember = created ?? null;
+      }
     }
 
     if (!boardMember) {

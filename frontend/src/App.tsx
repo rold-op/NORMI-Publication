@@ -718,11 +718,10 @@ export function App() {
         }
         setStudentModalMode(null);
       } catch (err) {
-        addToast(
-          'Save Failed',
-          err instanceof Error ? err.message : 'Unable to save student record to database.',
-          'error'
-        );
+        const message =
+          err instanceof Error ? err.message : 'Unable to save student record to database.';
+        addToast('Save Failed', message, 'error');
+        throw new Error(message);
       }
       return;
     }

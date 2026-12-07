@@ -315,6 +315,19 @@ button:focus:not(:focus-visible),
   position: relative;
 }
 
+.hover-dd:hover,
+.hover-dd:focus-within {
+  z-index: 80;
+}
+
+/* Keep browser autofill consistent with #EDF4EF soft input fill */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #EDF4EF inset !important;
+  -webkit-text-fill-color: var(--ink-primary) !important;
+}
+
 .hover-dd-bridge {
   position: absolute;
   left: 0;
