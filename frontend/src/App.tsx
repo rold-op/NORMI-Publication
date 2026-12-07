@@ -50,6 +50,7 @@ import {
   addAcademicLevelInDb,
   commitCsvRowsInDb,
   createStudentInDb,
+  deleteBoardMemberInDb,
   fetchFullArchive,
   saveBoardMemberInDb,
   saveSchoolPaperInDb,
@@ -59,7 +60,7 @@ import {
   uploadPortraitInDb,
 } from './lib/archiveApi';
 import { buildInitialSeedState, type ArchiveStoreState } from './lib/seedData';
-import { isSupabaseFrontendConfigured } from './lib/supabaseClient';
+import { isSupabaseFrontendConfigured, supabaseClient } from './lib/supabaseClient';
 
 const STORAGE_KEY = 'norminian_publication_archive_v4';
 const LEGACY_STORAGE_KEYS = [
@@ -349,6 +350,25 @@ export function App() {
     if (auth.isConnected) {
       void refreshLiveArchive(false);
     }
+  }, [auth.isConnected, refreshLiveArchive]);
+
+  // Real-time sync for Editorial Board changes in Supabase
+  useEffect(() => {
+    if (!auth.isConnected || !supabaseClient) return;
+    const channel = supabaseClient
+      .channel('editorial-board-live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'editorial_board' },
+        () => {
+          void refreshLiveArchive(false);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabaseClient?.removeChannel(channel);
+    };
   }, [auth.isConnected, refreshLiveArchive]);
 
   const appendAuditLog = useCallback(
@@ -1265,6 +1285,42 @@ export function App() {
     );
   };
 
+  const handleDeleteBoardMember = async (member: EditorialBoardDTO) => {
+    if (auth.isConnected) {
+      try {
+        await deleteBoardMemberInDb(member.id, member.full_name, actorName);
+        setArchive((prev) => ({
+          ...prev,
+          boardMembers: prev.boardMembers.filter((m) => m.id !== member.id),
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `Removed ${member.full_name} from Editorial Board.`,
+            'RBAC'
+          ),
+        }));
+        addToast('Staff Removed', `${member.full_name} was removed from Supabase.`, 'info');
+      } catch (err) {
+        addToast(
+          'Remove Failed',
+          err instanceof Error ? err.message : 'Unable to remove board member from Supabase.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    setArchive((prev) => ({
+      ...prev,
+      boardMembers: prev.boardMembers.filter((m) => m.id !== member.id),
+      auditLogs: appendAuditLog(
+        prev.auditLogs,
+        `Removed ${member.full_name} from Editorial Board.`,
+        'RBAC'
+      ),
+    }));
+    addToast('Staff Removed', `${member.full_name} was removed from Editorial Board.`, 'info');
+  };
+
   if (!auth.isAuthReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F6F8F6] text-[13.5px] font-medium text-ink-secondary">
@@ -1424,11 +1480,13 @@ export function App() {
                 {activeModule === 'editorial-board' && (
                   <EditorialBoardView
                     boardMembers={archive.boardMembers}
+                    currentUserEmail={auth.userEmail}
                     onOpenAssignMember={() => setBoardModalState({ open: true, editing: null })}
                     onOpenEditPermissions={(member) =>
                       setBoardModalState({ open: true, editing: member })
                     }
                     onToggleMemberStatus={handleToggleMemberStatus}
+                    onDeleteMember={handleDeleteBoardMember}
                   />
                 )}
               </motion.div>

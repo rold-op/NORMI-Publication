@@ -4,6 +4,7 @@ import {
   Search,
   Shield,
   ShieldAlert,
+  Trash,
   UserBadgeCheck,
 } from 'iconoir-react';
 import {
@@ -17,9 +18,11 @@ import { ScrollReveal } from '../motion/MotionPrimitives';
 
 interface EditorialBoardViewProps {
   boardMembers: EditorialBoardDTO[];
+  currentUserEmail?: string | null;
   onOpenAssignMember: () => void;
   onOpenEditPermissions: (member: EditorialBoardDTO) => void;
   onToggleMemberStatus: (member: EditorialBoardDTO) => void;
+  onDeleteMember?: (member: EditorialBoardDTO) => void;
 }
 
 const RLS_TIERS = [
@@ -51,9 +54,11 @@ const RLS_TIERS = [
 
 export function EditorialBoardView({
   boardMembers,
+  currentUserEmail,
   onOpenAssignMember,
   onOpenEditPermissions,
   onToggleMemberStatus,
+  onDeleteMember,
 }: EditorialBoardViewProps) {
   const [search, setSearch] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('ALL');
@@ -249,22 +254,39 @@ export function EditorialBoardView({
                       </span>
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
+                      <div className="inline-flex items-center gap-2">
+                        <UiButton
+                          variant={m.status === 'Active' ? 'gold' : 'secondary'}
+                          size="sm"
+                          disabled={
+                            Boolean(currentUserEmail) &&
+                            m.email.toLowerCase() === currentUserEmail?.toLowerCase()
+                          }
                           onClick={() => onToggleMemberStatus(m)}
-                          className="btn-tactile rounded-lg border border-hairline bg-canvas px-2.5 py-1.5 text-[12px] font-medium text-ink-primary hover:bg-gold-soft hover:text-gold-ink"
                         >
                           {m.status === 'Active' ? 'Suspend' : 'Activate'}
-                        </button>
-                        <button
-                          type="button"
+                        </UiButton>
+                        <UiButton
+                          variant="secondary"
+                          size="sm"
                           onClick={() => onOpenEditPermissions(m)}
-                          className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-hairline bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-primary hover:border-brand/40 hover:bg-brand-soft hover:text-brand"
                         >
                           <Shield className="h-3.5 w-3.5" />
                           <span>Permissions</span>
-                        </button>
+                        </UiButton>
+                        {onDeleteMember &&
+                          (!currentUserEmail ||
+                            m.email.toLowerCase() !== currentUserEmail.toLowerCase()) && (
+                            <UiButton
+                              variant="destructive-soft"
+                              size="icon"
+                              aria-label={`Remove ${m.full_name}`}
+                              title={`Remove ${m.full_name}`}
+                              onClick={() => onDeleteMember(m)}
+                            >
+                              <Trash className="h-3.5 w-3.5" />
+                            </UiButton>
+                          )}
                       </div>
                     </td>
                   </tr>

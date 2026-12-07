@@ -592,3 +592,27 @@ export async function toggleBoardMemberStatusInDb(
     return data as EditorialBoardDTO;
   }
 }
+
+export async function deleteBoardMemberInDb(
+  memberId: string,
+  memberName: string,
+  actorName: string
+): Promise<void> {
+  try {
+    await apiFetch(`/api/editorial-board/${memberId}`, { method: 'DELETE' });
+  } catch (err) {
+    if (!isNetworkFailure(err) || !supabaseClient) throw err;
+
+    const { error } = await supabaseClient
+      .from('editorial_board')
+      .delete()
+      .eq('id', memberId);
+    if (error) throw new Error(error.message);
+
+    await insertClientAuditLog(
+      `Removed ${memberName} from Editorial Board.`,
+      'RBAC',
+      actorName
+    );
+  }
+}
