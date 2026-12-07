@@ -49,6 +49,7 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
     );
   });
   const googleConfirmTriggeredRef = useRef<string | null>(null);
+  const suppressOtpAutoLoginRef = useRef<boolean>(false);
 
   const triggerGoogleConfirmationIfNeeded = useCallback(async (signedInUser: User) => {
     if (!supabaseClient) return;
@@ -77,27 +78,36 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
       return;
     }
 
-    supabaseClient.auth
-      .getSession()
-      .then(({ data }) => {
-        const activeSession = data.session ?? null;
-        setSession(activeSession);
-        if (!activeSession) {
-          if (window.location.pathname !== '/login') {
-            window.history.replaceState(null, '', '/login');
-          }
-        } else {
-          if (window.location.pathname === '/login') {
-            window.history.replaceState(null, '', '/');
-          }
-          void triggerGoogleConfirmationIfNeeded(activeSession.user);
+    const checkProtectedSession = async () => {
+      const { data } = await supabaseClient!.auth.getSession();
+      const activeSession = data.session ?? null;
+      setSession(activeSession);
+      if (!activeSession) {
+        if (window.location.pathname !== '/login') {
+          window.history.replaceState(null, '', '/login');
         }
-      })
-      .finally(() => {
-        setIsAuthReady(true);
-      });
+      } else {
+        if (window.location.pathname === '/login') {
+          window.history.replaceState(null, '', '/');
+        }
+        void triggerGoogleConfirmationIfNeeded(activeSession.user);
+      }
+    };
+
+    void checkProtectedSession().finally(() => {
+      setIsAuthReady(true);
+    });
+
+    const handlePopState = () => {
+      void checkProtectedSession();
+    };
+    window.addEventListener('popstate', handlePopState);
 
     const { data: sub } = supabaseClient.auth.onAuthStateChange((event, nextSession) => {
+      if (suppressOtpAutoLoginRef.current && event === 'SIGNED_IN') {
+        return;
+      }
+
       const activeSession = nextSession ?? null;
       setSession(activeSession);
       setIsAuthReady(true);
@@ -119,6 +129,7 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
     });
 
     return () => {
+      window.removeEventListener('popstate', handlePopState);
       sub.subscription.unsubscribe();
     };
   }, [triggerGoogleConfirmationIfNeeded]);
@@ -202,33 +213,42 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
       throw new Error('Please enter the complete 6-digit verification code.');
     }
 
-    const { data, error } = await supabaseClient.auth.verifyOtp({
-      email: email.trim(),
-      token: cleanedToken,
-      type: 'signup',
-    });
-    if (error) {
-      throw new Error(error.message);
-    }
+    suppressOtpAutoLoginRef.current = true;
+    try {
+      const { data, error } = await supabaseClient.auth.verifyOtp({
+        email: email.trim(),
+        token: cleanedToken,
+        type: 'signup',
+      });
+      if (error) {
+        throw new Error(error.message);
+      }
 
-    // Record verified profile row before signing out so user logs in cleanly with their new credentials
-    if (data.user?.id && data.user.email) {
-      const nowIso = new Date().toISOString();
-      await supabaseClient.from('user_profiles').upsert(
-        {
-          id: data.user.id,
-          email: data.user.email,
-          full_name: (data.user.user_metadata?.full_name as string | undefined) ?? null,
-          auth_provider: 'email',
-          email_verified_at: nowIso,
-          updated_at: nowIso,
-        },
-        { onConflict: 'id' }
-      );
-    }
+      // Record verified profile row before signing out so user logs in cleanly with their new credentials
+      if (data.user?.id && data.user.email) {
+        const nowIso = new Date().toISOString();
+        await supabaseClient.from('user_profiles').upsert(
+          {
+            id: data.user.id,
+            email: data.user.email,
+            full_name: (data.user.user_metadata?.full_name as string | undefined) ?? null,
+            auth_provider: 'email',
+            email_verified_at: nowIso,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+      }
 
-    // Sign out temporary session so the user proceeds to log in with their registered email & password
-    await supabaseClient.auth.signOut();
+      // Sign out temporary session so the user proceeds to log in with their registered email & password
+      await supabaseClient.auth.signOut();
+      setSession(null);
+      if (window.location.pathname !== '/login') {
+        window.history.replaceState(null, '', '/login');
+      }
+    } finally {
+      suppressOtpAutoLoginRef.current = false;
+    }
   }, []);
 
   const resendSignUpOtp = useCallback(async (email: string) => {
