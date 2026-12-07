@@ -42,10 +42,12 @@ export function AuthPage({
   onResendSignUpOtp,
 }: AuthPageProps) {
   const [view, setView] = useState<AuthView>('login');
-  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [signupFullName, setSignupFullName] = useState('');
+  const [signupEmail, setSignupEmail] = useState('');
+  const [signupPassword, setSignupPassword] = useState('');
+  const [signupConfirmPassword, setSignupConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
@@ -93,7 +95,11 @@ export function AuthPage({
     setErrorMsg(null);
     setShowPassword(false);
     setShowConfirmPassword(false);
-    if (next !== 'login') {
+    if (next === 'signup') {
+      setSignupFullName('');
+      setSignupEmail('');
+      setSignupPassword('');
+      setSignupConfirmPassword('');
       setSuccessMsg(null);
     }
   };
@@ -123,30 +129,37 @@ export function AuthPage({
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    if (!fullName.trim() || !email.trim() || !password) {
+    if (!signupFullName.trim() || !signupEmail.trim() || !signupPassword) {
       setErrorMsg('Please fill in your full name, email address, and password.');
       return;
     }
-    if (password.length < 6) {
+    if (signupPassword.length < 6) {
       setErrorMsg('Password must be at least 6 characters long.');
       return;
     }
-    if (password !== confirmPassword) {
+    if (signupPassword !== signupConfirmPassword) {
       setErrorMsg('Passwords do not match.');
       return;
     }
 
     setIsLoading(true);
     try {
-      const result = await onSignUpWithOtp(fullName, email, password);
+      const result = await onSignUpWithOtp(signupFullName, signupEmail, signupPassword);
       if (result.hasSession) {
         return;
       }
+      // Transfer newly registered credentials to Login form and reset Sign Up fields to blank
+      setEmail(signupEmail.trim());
+      setPassword(signupPassword);
+      setSignupFullName('');
+      setSignupEmail('');
+      setSignupPassword('');
+      setSignupConfirmPassword('');
       setOtpDigits(['', '', '', '', '', '']);
       setModalError(null);
       setModalNotice(null);
       setResendCooldown(60);
-      // Do NOT redirect when data.session is null — keep email & password populated and show confirmation message
+      // Do NOT redirect when data.session is null — keep email & password populated on Login and show confirmation message
       setView('login');
       setSuccessMsg('Check your email and confirm your account before logging in.');
       setVerifyModalOpen(true);
@@ -221,7 +234,6 @@ export function AuthPage({
     try {
       await onVerifySignUpOtp(email, code);
       // Keep email & password populated in the Login form so the user can sign in immediately
-      setConfirmPassword('');
       setOtpDigits(['', '', '', '', '', '']);
       setVerifyModalOpen(false);
       setView('login');
@@ -339,8 +351,8 @@ export function AuthPage({
 
           {/* VIEW 1: LOG IN */}
           {view === 'login' && (
-            <div className="mt-7 space-y-4">
-              <form onSubmit={handleLoginSubmit} className="space-y-3">
+            <div key="login-view" className="mt-7 space-y-4">
+              <form key="login-form" onSubmit={handleLoginSubmit} className="space-y-3">
                 <div className="relative flex items-center">
                   <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
@@ -417,15 +429,22 @@ export function AuthPage({
 
           {/* VIEW 2: SIGN UP */}
           {view === 'signup' && (
-            <div className="mt-7 space-y-4">
-              <form onSubmit={handleSignUpSubmit} className="space-y-3">
+            <div key="signup-view" className="mt-7 space-y-4">
+              <form
+                key="signup-form"
+                onSubmit={handleSignUpSubmit}
+                autoComplete="off"
+                className="space-y-3"
+              >
                 <div className="relative flex items-center">
                   <User className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
+                    key="signup-full-name"
+                    name="signup_full_name"
                     type="text"
-                    autoComplete="name"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
+                    autoComplete="off"
+                    value={signupFullName}
+                    onChange={(e) => setSignupFullName(e.target.value)}
                     placeholder="Full Name"
                     className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-4 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                   />
@@ -434,10 +453,12 @@ export function AuthPage({
                 <div className="relative flex items-center">
                   <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
+                    key="signup-email"
+                    name="signup_email"
                     type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="off"
+                    value={signupEmail}
+                    onChange={(e) => setSignupEmail(e.target.value)}
                     placeholder="Enter Email"
                     className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-4 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                   />
@@ -446,10 +467,12 @@ export function AuthPage({
                 <div className="relative flex items-center">
                   <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
+                    key="signup-password"
+                    name="signup_password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    value={signupPassword}
+                    onChange={(e) => setSignupPassword(e.target.value)}
                     placeholder="Password (min. 6 characters)"
                     className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                   />
@@ -470,10 +493,12 @@ export function AuthPage({
                 <div className="relative flex items-center">
                   <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
+                    key="signup-confirm-password"
+                    name="signup_confirm_password"
                     type={showConfirmPassword ? 'text' : 'password'}
                     autoComplete="new-password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    value={signupConfirmPassword}
+                    onChange={(e) => setSignupConfirmPassword(e.target.value)}
                     placeholder="Confirm Password"
                     className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                   />
