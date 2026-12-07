@@ -66,7 +66,7 @@ export function StudentInfoModal({
             <div className="space-y-5 p-6">
               {/* Top Identity + Portrait Summary */}
               <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-                <div className="flex h-36 w-28 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-hairline bg-canvas">
+                <div className="flex h-44 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#F6F8F6]">
                   {target.record.photo_url ? (
                     <img
                       src={target.record.photo_url}

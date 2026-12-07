@@ -1,0 +1,97 @@
+-- ============================================================================
+-- 011_fix_auth_user_trigger_enum_cast.sql
+-- Fixes "Database error saving new user" caused by missing explicit enum casts
+-- (::public.editorial_division, ::public.board_account_status) and grants
+-- supabase_auth_admin execute access on private.handle_new_auth_user().
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION private.handle_new_auth_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  has_any_linked_member BOOLEAN;
+  resolved_name TEXT;
+  resolved_staff_id TEXT;
+  resolved_division public.editorial_division;
+  resolved_role VARCHAR(100);
+BEGIN
+  IF NEW.email IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  -- 1. Link if an unlinked Editorial Board profile with this email already exists
+  UPDATE public.editorial_board
+  SET auth_user_id = NEW.id,
+      status = 'Active'::public.board_account_status
+  WHERE lower(email) = lower(NEW.email)
+    AND auth_user_id IS NULL;
+
+  IF FOUND THEN
+    RETURN NEW;
+  END IF;
+
+  -- 2. Auto-provision authenticated user into editorial_board
+  SELECT EXISTS (
+    SELECT 1 FROM public.editorial_board WHERE auth_user_id IS NOT NULL
+  ) INTO has_any_linked_member;
+
+  resolved_name := COALESCE(
+    NULLIF(trim(NEW.raw_user_meta_data ->> 'full_name'), ''),
+    NULLIF(trim(NEW.raw_user_meta_data ->> 'name'), ''),
+    split_part(NEW.email, '@', 1)
+  );
+
+  IF NOT has_any_linked_member THEN
+    resolved_staff_id := 'NP-ADMIN-001';
+    resolved_role := 'Publication Adviser';
+    resolved_division := 'Faculty Oversight'::public.editorial_division;
+  ELSE
+    resolved_staff_id := 'NP-STAFF-' || upper(substr(replace(NEW.id::text, '-', ''), 1, 6));
+    resolved_role := 'Editorial Staff';
+    resolved_division := 'Executive Board'::public.editorial_division;
+  END IF;
+
+  INSERT INTO public.editorial_board (
+    auth_user_id,
+    full_name,
+    staff_id,
+    email,
+    role,
+    division,
+    term_sy,
+    status,
+    can_import_csv,
+    can_upload_photos,
+    can_publish_editions,
+    is_admin
+  )
+  VALUES (
+    NEW.id,
+    resolved_name,
+    resolved_staff_id,
+    NEW.email,
+    resolved_role,
+    resolved_division,
+    '2025-2026',
+    'Active'::public.board_account_status,
+    true,
+    true,
+    true,
+    NOT has_any_linked_member
+  )
+  ON CONFLICT DO NOTHING;
+
+  RETURN NEW;
+EXCEPTION
+  WHEN OTHERS THEN
+    -- Never block auth.users signup/login if auxiliary board provisioning hits a conflict
+    RETURN NEW;
+END;
+$$;
+
+GRANT USAGE ON SCHEMA private TO supabase_auth_admin;
+REVOKE EXECUTE ON FUNCTION private.handle_new_auth_user() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION private.handle_new_auth_user() TO supabase_auth_admin;

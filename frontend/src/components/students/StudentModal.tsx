@@ -356,8 +356,8 @@ export function StudentModal({
           )}
 
           {/* Top Identity + Portrait Summary */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-            <div className="flex h-[132px] w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#F6F8F6]">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+            <div className="flex h-[168px] w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#F6F8F6]">
               {activePortraitSrc ? (
                 <img
                   src={activePortraitSrc}
