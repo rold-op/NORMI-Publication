@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Papa from 'papaparse';
 import { CheckCircle, Download, Table2Columns, Upload, WarningTriangle, Xmark } from 'iconoir-react';
 import {
@@ -10,12 +10,14 @@ import {
   type Department,
   type StudentWithRecordsDTO,
 } from '@api/contracts/students.contract';
+import { MorphButton, type MorphButtonStatus } from '../common/MorphButton';
+import { UiButton } from '../common/UiButton';
 
 interface CsvImportModalProps {
   open: boolean;
   existingStudents: StudentWithRecordsDTO[];
   onClose: () => void;
-  onCommitImport: (rows: CsvPreviewRow[]) => void;
+  onCommitImport: (rows: CsvPreviewRow[]) => Promise<void> | void;
   onErrorToast: (title: string, message: string) => void;
 }
 
@@ -67,8 +69,15 @@ export function CsvImportModal({
   const [fileName, setFileName] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
+  const [morphStatus, setMorphStatus] = useState<MorphButtonStatus>('idle');
   const dragCounterRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setMorphStatus('idle');
+    }
+  }, [open]);
 
   if (!open) return null;
 
@@ -431,25 +440,37 @@ export function CsvImportModal({
         </div>
 
         <div className="flex items-center justify-end gap-2.5 border-t border-hairline px-5 py-4">
-          <button
+          <UiButton
             type="button"
+            variant="secondary"
+            size="md"
+            disabled={morphStatus !== 'idle'}
             onClick={onClose}
-            className="btn-tactile rounded-lg border border-hairline bg-surface px-4 py-2 text-[13.5px] font-medium text-ink-primary hover:bg-canvas"
           >
             Cancel
-          </button>
-          <button
+          </UiButton>
+          <MorphButton
             type="button"
+            status={morphStatus}
             disabled={validRows.length === 0}
-            onClick={() => {
-              onCommitImport(validRows);
-              setPreviewRows([]);
-              setFileName(null);
+            idleLabel={`Commit Import (${validRows.length.toLocaleString()})`}
+            successLabel="Imported"
+            onClick={async () => {
+              if (validRows.length === 0 || morphStatus !== 'idle') return;
+              setMorphStatus('loading');
+              try {
+                await onCommitImport(validRows);
+                setMorphStatus('success');
+                setPreviewRows([]);
+                setFileName(null);
+                if (fileInputRef.current) {
+                  fileInputRef.current.value = '';
+                }
+              } catch {
+                setMorphStatus('idle');
+              }
             }}
-            className="btn-tactile rounded-lg bg-brand px-4 py-2 text-[13.5px] font-medium text-white hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Commit Import ({validRows.length})
-          </button>
+          />
         </div>
       </div>
     </div>
