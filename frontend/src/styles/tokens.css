@@ -315,8 +315,7 @@ button:focus:not(:focus-visible),
   position: relative;
 }
 
-.hover-dd:hover,
-.hover-dd:focus-within {
+.hover-dd.is-open {
   z-index: 80;
 }
 
@@ -344,8 +343,7 @@ input:-webkit-autofill:focus {
     visibility 140ms;
 }
 
-.hover-dd:not(.is-closed-override):hover .hover-dd-bridge,
-.hover-dd:not(.is-closed-override):focus-within .hover-dd-bridge {
+.hover-dd.is-open .hover-dd-bridge {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
