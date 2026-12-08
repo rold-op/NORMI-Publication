@@ -115,11 +115,57 @@ export async function commitCsvRows(rows: CsvImportRowInput[]): Promise<{
   let newProfilesCount = 0;
   let skippedCount = 0;
 
-  const sessionCreatedByIdentity = new Map<string, string>();
+  const BATCH_SIZE = 250;
+  const sessionUniqueNew = new Map<
+    string,
+    {
+      studentPayload: {
+        first_name: string;
+        middle_initial: string | null;
+        last_name: string;
+        gender: 'Male' | 'Female' | null;
+        address: string;
+        phone_number: string | null;
+      };
+      records: Array<{
+        department: string;
+        department_student_id: string;
+        course_or_strand: string | null;
+        section: string | null;
+        year_level: string;
+        school_year_graduated: string | null;
+      }>;
+    }
+  >();
+
+  const recordsToInsert: Array<{
+    student_id: string;
+    department: string;
+    department_student_id: string;
+    course_or_strand: string | null;
+    section: string | null;
+    year_level: string;
+    school_year_graduated: string | null;
+  }> = [];
 
   for (const row of preview) {
     if (row.conflictError) {
       skippedCount += 1;
+      continue;
+    }
+
+    const recordData = {
+      department: row.department,
+      department_student_id: row.department_student_id.trim(),
+      course_or_strand: row.course_or_strand?.trim() || null,
+      section: row.section?.trim() || null,
+      year_level: row.year_level.trim(),
+      school_year_graduated: row.school_year_graduated?.trim() || null,
+    };
+
+    if (row.matchedStudentId) {
+      linkedAlumniCount += 1;
+      recordsToInsert.push({ student_id: row.matchedStudentId, ...recordData });
       continue;
     }
 
@@ -128,47 +174,54 @@ export async function commitCsvRows(rows: CsvImportRowInput[]): Promise<{
       row.middle_initial,
       row.last_name
     );
-
-    let studentId = row.matchedStudentId ?? sessionCreatedByIdentity.get(identityKey);
-
-    if (studentId) {
+    const existingGroup = sessionUniqueNew.get(identityKey);
+    if (existingGroup) {
       linkedAlumniCount += 1;
+      existingGroup.records.push(recordData);
     } else {
-      const { data: insertedStudent, error: insertErr } = await supabase
-        .from('students')
-        .insert({
+      sessionUniqueNew.set(identityKey, {
+        studentPayload: {
           first_name: row.first_name.trim(),
           middle_initial: row.middle_initial || null,
           last_name: row.last_name.trim(),
           gender: row.gender === 'Male' || row.gender === 'Female' ? row.gender : null,
-          address: row.address.trim(),
+          address: row.address.trim() || 'Cabadbaran City, Agusan del Norte',
           phone_number: row.phone_number || null,
-        })
-        .select('id')
-        .single();
+        },
+        records: [recordData],
+      });
+    }
+  }
 
-      if (insertErr || !insertedStudent) {
-        skippedCount += 1;
-        continue;
-      }
+  const newEntries = Array.from(sessionUniqueNew.values());
+  for (let i = 0; i < newEntries.length; i += BATCH_SIZE) {
+    const chunk = newEntries.slice(i, i + BATCH_SIZE);
+    const { data: insertedStudents, error: insertErr } = await supabase
+      .from('students')
+      .insert(chunk.map((entry) => entry.studentPayload))
+      .select('id');
 
-      studentId = insertedStudent.id as string;
-      sessionCreatedByIdentity.set(identityKey, studentId);
-      newProfilesCount += 1;
+    if (insertErr || !insertedStudents) {
+      skippedCount += chunk.reduce((sum, entry) => sum + entry.records.length, 0);
+      continue;
     }
 
-    const { error: recErr } = await supabase.from('student_academic_records').insert({
-      student_id: studentId,
-      department: row.department,
-      department_student_id: row.department_student_id.trim(),
-      course_or_strand: row.course_or_strand?.trim() || null,
-      section: row.section?.trim() || null,
-      year_level: row.year_level.trim(),
-      school_year_graduated: row.school_year_graduated?.trim() || null,
-    });
+    newProfilesCount += insertedStudents.length;
+    for (let j = 0; j < insertedStudents.length; j += 1) {
+      const studentId = insertedStudents[j]?.id as string | undefined;
+      const entry = chunk[j];
+      if (!studentId || !entry) continue;
+      for (const rec of entry.records) {
+        recordsToInsert.push({ student_id: studentId, ...rec });
+      }
+    }
+  }
 
+  for (let i = 0; i < recordsToInsert.length; i += BATCH_SIZE) {
+    const chunk = recordsToInsert.slice(i, i + BATCH_SIZE);
+    const { error: recErr } = await supabase.from('student_academic_records').insert(chunk);
     if (recErr) {
-      skippedCount += 1;
+      skippedCount += chunk.length;
     }
   }
 

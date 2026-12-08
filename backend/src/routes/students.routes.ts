@@ -315,10 +315,20 @@ studentsRouter.post(
 
       const summary = await commitCsvRows(parsed.data.rows);
       const supabase = getSupabaseAdmin();
-      const { data: students } = await supabase
-        .from('students')
-        .select('*, records:student_academic_records(*)')
-        .order('last_name', { ascending: true });
+      const allStudents: StudentWithRecordsDTO[] = [];
+      const PAGE_SIZE = 1000;
+      let offset = 0;
+      while (true) {
+        const { data: pageData, error: pageErr } = await supabase
+          .from('students')
+          .select('*, records:student_academic_records(*)')
+          .order('last_name', { ascending: true })
+          .range(offset, offset + PAGE_SIZE - 1);
+        if (pageErr || !pageData || pageData.length === 0) break;
+        allStudents.push(...(pageData as StudentWithRecordsDTO[]));
+        if (pageData.length < PAGE_SIZE) break;
+        offset += PAGE_SIZE;
+      }
 
       await recordAuditLog({
         actorId: req.boardMember?.id,
@@ -327,9 +337,7 @@ studentsRouter.post(
         actionType: 'CSV Import',
       });
 
-      const hydratedStudents = await hydratePortraitSignedUrls(
-        (students ?? []) as StudentWithRecordsDTO[]
-      );
+      const hydratedStudents = await hydratePortraitSignedUrls(allStudents);
       res.json({ ...summary, students: hydratedStudents });
     } catch (err) {
       next(err);

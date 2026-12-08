@@ -237,7 +237,25 @@ export const csvExportQuerySchema = z.object({
   schoolYear: z.string().trim().max(30).default('ALL'),
 });
 
-export const csvImportRowSchema = createStudentSchema;
+export const csvImportRowSchema = z.object({
+  first_name: z.string().trim().min(1, 'First name is required').max(100),
+  middle_initial: middleInitialSchema,
+  last_name: z.string().trim().min(1, 'Last name is required').max(100),
+  gender: genderSchema,
+  address: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((val) => (val && val.length > 0 ? val : 'Cabadbaran City, Agusan del Norte')),
+  phone_number: phoneSchema,
+  department: departmentSchema,
+  department_student_id: z.string().trim().min(2, 'Student ID is required').max(50),
+  course_or_strand: z.string().trim().max(150).optional().nullable(),
+  section: sectionSchema,
+  year_level: z.string().trim().min(1, 'Year level is required').max(50),
+  school_year_graduated: schoolYearSchema,
+});
 
 export const csvImportCommitSchema = z.object({
   rows: z.array(csvImportRowSchema).min(1, 'At least one student row is required'),
