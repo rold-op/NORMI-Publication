@@ -256,6 +256,11 @@ export function StudentModal({
       return;
     }
 
+    if (!/^\d{10}$/.test(deptStudentId.trim())) {
+      setErrorMsg('Department Student ID must be exactly 10 digits (numbers only, no dashes or spaces).');
+      return;
+    }
+
     if (schoolYear.trim() && !/^\d{4}-\d{4}$/.test(schoolYear.trim())) {
       setErrorMsg('School Year Graduated must follow YYYY-YYYY format (e.g., 2025-2026) or remain blank.');
       return;
@@ -421,12 +426,25 @@ export function StudentModal({
               </div>
 
               <div className="px-1 py-0.5">
-                <label className="typo-meta-header block">Department Student ID *</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="typo-meta-header block">Department Student ID *</label>
+                  <span
+                    className={`tabular-nums text-[10.5px] font-semibold ${
+                      deptStudentId.length === 10 ? 'text-brand' : 'text-ink-secondary/75'
+                    }`}
+                  >
+                    {deptStudentId.length}/10
+                  </span>
+                </div>
                 <input
                   type="text"
+                  inputMode="numeric"
+                  maxLength={10}
                   value={deptStudentId}
-                  onChange={(e) => setDeptStudentId(e.target.value)}
-                  placeholder="COL-2026-0314"
+                  onChange={(e) =>
+                    setDeptStudentId(e.target.value.replace(/\D/g, '').slice(0, 10))
+                  }
+                  placeholder="2024016388"
                   className="tabular-nums mt-1 w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                 />
               </div>

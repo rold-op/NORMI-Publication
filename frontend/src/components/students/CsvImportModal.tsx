@@ -66,6 +66,8 @@ export function CsvImportModal({
       let conflictError: string | undefined;
       if (!row.first_name.trim() || !row.last_name.trim() || !row.department_student_id.trim()) {
         conflictError = 'Missing required identity or student ID field';
+      } else if (!/^\d{10}$/.test(row.department_student_id.trim())) {
+        conflictError = 'Student ID must be 10 digits (numbers only, no dashes or spaces)';
       } else if (!deptValid) {
         conflictError = `Unknown department "${row.department}"`;
       } else if (usedIds.has(deptKey)) {
