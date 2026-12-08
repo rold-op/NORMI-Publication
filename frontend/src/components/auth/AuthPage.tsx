@@ -294,9 +294,9 @@ export function AuthPage({
             imageSrc="/assets/normi-seal-white.png"
             className="h-12 w-12 shrink-0"
           />
-          <div>
-            <p className="text-[19px] font-bold tracking-[-0.025em] leading-tight text-white">
-              Norminian
+          <div className="min-w-0">
+            <p className="text-[15.5px] font-bold tracking-[-0.02em] leading-snug text-white">
+              Northern Mindanao Colleges, Inc - Publication
             </p>
             <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#F5C14A]">
               Domus Excellentia • Est. 1946
