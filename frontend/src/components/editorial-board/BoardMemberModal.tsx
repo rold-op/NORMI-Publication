@@ -119,7 +119,7 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
               {editing ? 'Update Editorial Permissions' : 'Assign Editorial Board Member'}
             </h3>
             <p className="mt-0.5 text-[12.5px] text-ink-secondary">
-              Selecting a role preset automatically configures its division &amp; RBAC checkboxes.
+              Selecting a role automatically sets the division and recommended permissions.
             </p>
           </div>
           <button
@@ -210,9 +210,9 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
             </div>
           </div>
 
-          {/* Granular RBAC Permissions */}
+          {/* Member Access & Permissions */}
           <div className="rounded-lg border border-hairline bg-canvas p-3.5">
-            <p className="typo-meta-header mb-2.5">Granular RBAC Capabilities</p>
+            <p className="typo-meta-header mb-2.5">Member Access &amp; Permissions</p>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink-primary">
                 <input
@@ -221,7 +221,7 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
                   onChange={(e) => setIsAdmin(e.target.checked)}
                   className="h-4 w-4 accent-[#16542B]"
                 />
-                <span>Full Admin (Masthead &amp; Deletes)</span>
+                <span>Full Admin (Manage Board &amp; Deletes)</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink-primary">
                 <input
@@ -230,7 +230,7 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
                   onChange={(e) => setCanImportCsv(e.target.checked)}
                   className="h-4 w-4 accent-[#16542B]"
                 />
-                <span>CSV Import &amp; Student CRUD</span>
+                <span>Manage Students &amp; CSV Import</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink-primary">
                 <input
@@ -239,7 +239,7 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
                   onChange={(e) => setCanUploadPhotos(e.target.checked)}
                   className="h-4 w-4 accent-[#16542B]"
                 />
-                <span>JPEG Portraits Upload</span>
+                <span>Upload Graduating Portraits</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink-primary">
                 <input
@@ -248,7 +248,7 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
                   onChange={(e) => setCanPublishEditions(e.target.checked)}
                   className="h-4 w-4 accent-[#16542B]"
                 />
-                <span>Publish Yearbooks &amp; Papers</span>
+                <span>Publish Yearbooks &amp; School Papers</span>
               </label>
             </div>
           </div>
