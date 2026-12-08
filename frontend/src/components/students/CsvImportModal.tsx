@@ -20,7 +20,7 @@ interface CsvImportModalProps {
 }
 
 const TEMPLATE_CSV =
-  'First Name,Middle Initial,Last Name,Address,Phone Number,Department,Course/Strand,Year Level,Department Student ID,School Year Graduated\n';
+  'First Name,Middle Initial,Last Name,Address,Phone Number,Department,Course/Strand,Year Level,Student ID,School Year Graduated\n';
 
 export function CsvImportModal({
   open,
@@ -108,7 +108,13 @@ export function CsvImportModal({
       department: (r['Department'] ?? r['department'] ?? '').trim() as Department,
       course_or_strand: (r['Course/Strand'] ?? r['course_or_strand'] ?? '').trim(),
       year_level: (r['Year Level'] ?? r['year_level'] ?? '').trim(),
-      department_student_id: (r['Department Student ID'] ?? r['department_student_id'] ?? '').trim(),
+      department_student_id: (
+        r['Student ID'] ??
+        r['student_id'] ??
+        r['Department Student ID'] ??
+        r['department_student_id'] ??
+        ''
+      ).trim(),
       school_year_graduated: (r['School Year Graduated'] ?? r['school_year_graduated'] ?? '').trim(),
     }));
 
@@ -257,7 +263,7 @@ export function CsvImportModal({
                   <p className="mt-0.5 text-[12px] text-ink-secondary">
                     {isDragging
                       ? 'Release to parse and preview student records before importing.'
-                      : 'Headers: First Name, Middle Initial, Last Name, Address, Phone Number, Department, Course/Strand, Year Level, Department Student ID, School Year Graduated'}
+                      : 'Headers: First Name, Middle Initial, Last Name, Address, Phone Number, Department, Course/Strand, Year Level, Student ID, School Year Graduated'}
                   </p>
                 </div>
               </div>
