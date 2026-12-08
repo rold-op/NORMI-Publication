@@ -18,6 +18,7 @@ import {
 } from '@api/contracts/students.contract';
 import type { CreateYearbookPayload, YearbookDTO } from '@api/contracts/yearbooks.contract';
 import { AuthPage } from './components/auth/AuthPage';
+import { LoginSuccessBurst } from './components/auth/LoginSuccessBurst';
 import { AppShell } from './components/common/AppShell';
 import type { ActiveModule } from './components/common/Sidebar';
 import { ToastBanner, type ToastItem, type ToastVariant } from './components/common/ToastBanner';
@@ -166,6 +167,7 @@ export function App() {
 
   const [csvExportModalOpen, setCsvExportModalOpen] = useState(false);
   const [isSyncingArchive, setIsSyncingArchive] = useState(false);
+  const [loginSuccessBurstOpen, setLoginSuccessBurstOpen] = useState(false);
 
   const auth = useSupabaseAuth(archive.boardMembers);
   const actorName = auth.userFullName ?? auth.activeMember?.full_name ?? auth.userEmail ?? 'Prof. Elena G. Valmores';
@@ -1329,13 +1331,18 @@ export function App() {
     );
   }
 
+  const handleSignInWithBurst = async (email: string, password: string) => {
+    await auth.signIn(email, password);
+    setLoginSuccessBurstOpen(true);
+  };
+
   if (auth.requiresLogin) {
     return (
       <MotionConfig reducedMotion="user">
         <AuthPage
           initialError={auth.authError}
           isPasswordRecovery={auth.isPasswordRecovery}
-          onSignIn={auth.signIn}
+          onSignIn={handleSignInWithBurst}
           onSignInWithGoogle={auth.signInWithGoogle}
           onSignUpWithOtp={auth.signUpWithOtp}
           onVerifySignUpOtp={auth.verifySignUpOtp}
@@ -1566,6 +1573,11 @@ export function App() {
         />
 
         <ToastBanner toasts={toasts} onDismiss={dismissToast} />
+        <LoginSuccessBurst
+          open={loginSuccessBurstOpen}
+          userName={actorName}
+          onClose={() => setLoginSuccessBurstOpen(false)}
+        />
       </LayoutGroup>
     </MotionConfig>
   );
