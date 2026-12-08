@@ -577,16 +577,23 @@ export function StudentModal({
                   <span>Locked (Non-Graduating Tier)</span>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-[#EDF4EF] px-3 py-1.5">
-                  <span className="tabular-nums text-[12px] font-medium text-ink-primary">
+                <div className="flex min-h-[40px] items-center justify-between gap-2 rounded-[12px] bg-[#EDF4EF] px-3 py-1.5">
+                  <span
+                    title={
+                      stagedPortrait
+                        ? `Ready: ${stagedPortrait.compressedKb} KB (${stagedPortrait.width}×${stagedPortrait.height}px)`
+                        : undefined
+                    }
+                    className="tabular-nums min-w-0 truncate text-[12.5px] font-medium text-ink-primary"
+                  >
                     {stagedPortrait
-                      ? `Ready: ${stagedPortrait.compressedKb} KB (${stagedPortrait.width}×${stagedPortrait.height}px)`
+                      ? `Ready • ${stagedPortrait.compressedKb} KB`
                       : editRecord?.photo_url
                         ? `Uploaded • ${editRecord.photo_size_kb ?? 0} KB`
                         : 'Pending Portrait'}
                   </span>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <input
                       ref={portraitInputRef}
                       type="file"
@@ -616,8 +623,8 @@ export function StudentModal({
                         {isCompressing
                           ? 'Compressing...'
                           : activePortraitSrc
-                            ? 'Replace Portrait'
-                            : 'Upload Portrait'}
+                            ? 'Replace'
+                            : 'Upload'}
                       </span>
                     </UiButton>
                   </div>
