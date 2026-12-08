@@ -480,7 +480,7 @@ export function AuthPage({
           <div className="flex flex-col items-center text-center">
             <NorminianPublicationLogo
               imageSrc="/assets/publication-logo.png"
-              className="h-24 w-24"
+              className="h-36 w-36"
             />
             {view === 'login' && (
               <p className="mt-4 text-[13px] font-semibold text-brand">{greeting}!</p>
