@@ -252,12 +252,12 @@ export function StudentModal({
     setErrorMsg(null);
 
     if (!firstName.trim() || !lastName.trim() || !address.trim() || !deptStudentId.trim()) {
-      setErrorMsg('First name, last name, address, and department student ID are required.');
+      setErrorMsg('First name, last name, address, and student ID are required.');
       return;
     }
 
     if (!/^\d{10}$/.test(deptStudentId.trim())) {
-      setErrorMsg('Department Student ID must be exactly 10 digits (numbers only, no dashes or spaces).');
+      setErrorMsg('Student ID must be exactly 10 digits (numbers only, no dashes or spaces).');
       return;
     }
 
@@ -427,7 +427,7 @@ export function StudentModal({
 
               <div className="px-1 py-0.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="typo-meta-header block">Department Student ID *</label>
+                  <label className="typo-meta-header block">Student ID *</label>
                   <span
                     className={`tabular-nums text-[10.5px] font-semibold ${
                       deptStudentId.length === 10 ? 'text-brand' : 'text-ink-secondary/75'
