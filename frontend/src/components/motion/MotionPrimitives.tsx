@@ -80,7 +80,7 @@ export function NormiPortalEntry({ phase }: { phase: 'center' | 'docked' }) {
               Northern Mindanao Colleges, Inc.
             </div>
             <div className="mt-1.5 text-base font-medium tracking-tight text-[#F8F9FA]/85 sm:text-lg">
-              Norminian Aperture Archival System
+              Publication Archival System
             </div>
           </motion.div>
         </motion.div>

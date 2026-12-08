@@ -101,7 +101,7 @@ export function EditorialLoginView({
             Northern Mindanao Colleges, Inc. • Est. 1946
           </p>
           <h1 className="mt-1 text-[22px] font-bold tracking-[-0.025em] text-ink-primary">
-            Norminian Aperture
+            Publication
           </h1>
           <p className="mt-1 text-[13px] text-ink-secondary">
             Sign in with your Editorial Board account to access the live graduation &amp; publication archive.

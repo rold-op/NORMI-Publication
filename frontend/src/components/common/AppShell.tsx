@@ -311,7 +311,7 @@ export function AppShell({
             <span aria-hidden="true" className="hidden h-8 w-[1px] bg-[#E5E7EB] sm:block" />
             <div className="leading-tight">
               <h1 className="text-[20px] font-bold tracking-[-0.025em] text-ink-primary">
-                Norminian Aperture
+                Publication
               </h1>
               <p className="mt-0.5 text-[13px] font-medium text-ink-secondary">
                 Northern Mindanao Colleges, Inc.
