@@ -11,12 +11,14 @@ import {
   type EditorialRoleName,
 } from '@api/contracts/editorialBoard.contract';
 import { HoverDropdown } from '../common/HoverDropdown';
+import { MorphButton, type MorphButtonStatus } from '../common/MorphButton';
+import { UiButton } from '../common/UiButton';
 
 interface BoardMemberModalProps {
   editing: EditorialBoardDTO | null;
   open: boolean;
   onClose: () => void;
-  onSubmit: (payload: CreateBoardMemberPayload, existingId?: string) => void;
+  onSubmit: (payload: CreateBoardMemberPayload, existingId?: string) => Promise<void> | void;
 }
 
 const ROLE_NAMES = Object.keys(EDITORIAL_ROLE_PRESETS) as EditorialRoleName[];
@@ -34,10 +36,12 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
   const [canPublishEditions, setCanPublishEditions] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [morphStatus, setMorphStatus] = useState<MorphButtonStatus>('idle');
 
   useEffect(() => {
     if (!open) return;
     setErrorMsg(null);
+    setMorphStatus('idle');
     if (editing) {
       setFullName(editing.full_name);
       setStaffId(editing.staff_id);
@@ -80,7 +84,7 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName.trim() || !staffId.trim() || !email.trim()) {
       setErrorMsg('Full name, institutional ID, and email are required.');
@@ -91,22 +95,30 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
       return;
     }
 
-    onSubmit(
-      {
-        full_name: fullName.trim(),
-        staff_id: staffId.trim(),
-        email: email.trim(),
-        role,
-        division,
-        term_sy: termSy.trim(),
-        status,
-        can_import_csv: canImportCsv,
-        can_upload_photos: canUploadPhotos,
-        can_publish_editions: canPublishEditions,
-        is_admin: isAdmin,
-      },
-      editing?.id
-    );
+    setErrorMsg(null);
+    setMorphStatus('loading');
+    try {
+      await onSubmit(
+        {
+          full_name: fullName.trim(),
+          staff_id: staffId.trim(),
+          email: email.trim(),
+          role,
+          division,
+          term_sy: termSy.trim(),
+          status,
+          can_import_csv: canImportCsv,
+          can_upload_photos: canUploadPhotos,
+          can_publish_editions: canPublishEditions,
+          is_admin: isAdmin,
+        },
+        editing?.id
+      );
+      setMorphStatus('success');
+    } catch (err) {
+      setMorphStatus('idle');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save board member.');
+    }
   };
 
   return (
@@ -254,19 +266,21 @@ export function BoardMemberModal({ editing, open, onClose, onSubmit }: BoardMemb
           </div>
 
           <div className="flex items-center justify-end gap-2.5 border-t border-hairline pt-4">
-            <button
+            <UiButton
               type="button"
+              variant="secondary"
+              size="md"
+              disabled={morphStatus !== 'idle'}
               onClick={onClose}
-              className="btn-tactile rounded-lg border border-hairline bg-surface px-4 py-2 text-[13.5px] font-medium text-ink-primary hover:bg-canvas"
             >
               Cancel
-            </button>
-            <button
+            </UiButton>
+            <MorphButton
               type="submit"
-              className="btn-tactile rounded-lg bg-brand px-4 py-2 text-[13.5px] font-medium text-white hover:bg-brand-hover"
-            >
-              {editing ? 'Save Permissions' : 'Assign Member'}
-            </button>
+              status={morphStatus}
+              idleLabel={editing ? 'Save Permissions' : 'Assign Member'}
+              successLabel={editing ? 'Saved' : 'Assigned'}
+            />
           </div>
         </form>
       </div>

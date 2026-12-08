@@ -15,6 +15,7 @@ import {
 } from '@api/contracts/students.contract';
 import { useJpegCompressor, type CompressedPortraitOutput } from '../../hooks/useJpegCompressor';
 import { HoverDropdown } from '../common/HoverDropdown';
+import { MorphButton, type MorphButtonStatus } from '../common/MorphButton';
 import { UiButton } from '../common/UiButton';
 
 export type StudentModalMode =
@@ -78,6 +79,7 @@ export function StudentModal({
   const portraitInputRef = useRef<HTMLInputElement | null>(null);
   const [stagedPortrait, setStagedPortrait] = useState<CompressedPortraitOutput | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [morphStatus, setMorphStatus] = useState<MorphButtonStatus>('idle');
   const [firstName, setFirstName] = useState('');
   const [middleInitial, setMiddleInitial] = useState('');
   const [lastName, setLastName] = useState('');
@@ -96,6 +98,7 @@ export function StudentModal({
     if (!mode) return;
     setErrorMsg(null);
     setStagedPortrait(null);
+    setMorphStatus('idle');
 
     if (mode.type === 'create') {
       setFirstName('');
@@ -259,6 +262,7 @@ export function StudentModal({
     }
 
     setIsSubmitting(true);
+    setMorphStatus('loading');
     try {
       await onSubmit({
         mode: mode.type,
@@ -278,7 +282,9 @@ export function StudentModal({
         school_year_graduated: schoolYear.trim(),
         portraitOutput: isGraduatingTier(department, yearLevel) ? stagedPortrait : null,
       });
+      setMorphStatus('success');
     } catch (err) {
+      setMorphStatus('idle');
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save student record.');
     } finally {
       setIsSubmitting(false);
@@ -644,15 +650,19 @@ export function StudentModal({
           <UiButton variant="secondary" size="md" disabled={isSubmitting} onClick={onClose}>
             Cancel
           </UiButton>
-          <UiButton variant="primary" size="md" type="submit" disabled={isSubmitting}>
-            {isSubmitting
-              ? 'Saving...'
-              : mode.type === 'create'
+          <MorphButton
+            type="submit"
+            status={morphStatus}
+            disabled={isSubmitting}
+            idleLabel={
+              mode.type === 'create'
                 ? 'Save Student Record'
                 : mode.type === 'edit'
                   ? 'Update Record'
-                  : 'Attach Academic Level'}
-          </UiButton>
+                  : 'Attach Academic Level'
+            }
+            successLabel="Saved"
+          />
         </div>
       </form>
     </div>
