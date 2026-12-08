@@ -15,6 +15,7 @@ export interface AuthState {
   isAuthReady: boolean;
   isConnected: boolean;
   requiresLogin: boolean;
+  isPasswordRecovery: boolean;
   session: Session | null;
   user: User | null;
   userEmail: string | null;
@@ -30,12 +31,23 @@ export interface AuthState {
   verifySignUpOtp: (email: string, token: string) => Promise<void>;
   resendSignUpOtp: (email: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
+  updatePassword: (newPassword: string) => Promise<void>;
+  cancelPasswordRecovery: () => Promise<void>;
   signOut: () => Promise<void>;
+}
+
+function detectRecoveryUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  return searchParams.get('type') === 'recovery' || hashParams.get('type') === 'recovery';
 }
 
 export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
   const [session, setSession] = useState<Session | null>(null);
   const [isAuthReady, setIsAuthReady] = useState<boolean>(!isSupabaseFrontendConfigured);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() => detectRecoveryUrl());
+  const isPasswordRecoveryRef = useRef<boolean>(detectRecoveryUrl());
   const [googleConfirmationNotice, setGoogleConfirmationNotice] = useState<string | null>(null);
   const [authError] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -83,6 +95,13 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
       const { data } = await supabaseClient!.auth.getSession();
       const activeSession = data.session ?? null;
       setSession(activeSession);
+
+      if (isPasswordRecoveryRef.current || detectRecoveryUrl()) {
+        isPasswordRecoveryRef.current = true;
+        setIsPasswordRecovery(true);
+        return;
+      }
+
       if (!activeSession) {
         if (window.location.pathname !== '/login') {
           window.history.replaceState(null, '', '/login');
@@ -112,6 +131,19 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
       const activeSession = nextSession ?? null;
       setSession(activeSession);
       setIsAuthReady(true);
+
+      if (event === 'PASSWORD_RECOVERY') {
+        isPasswordRecoveryRef.current = true;
+        setIsPasswordRecovery(true);
+        if (window.location.pathname !== '/login') {
+          window.history.replaceState(null, '', '/login');
+        }
+        return;
+      }
+
+      if (isPasswordRecoveryRef.current) {
+        return;
+      }
 
       if (activeSession && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) {
         if (window.location.pathname === '/login') {
@@ -270,11 +302,38 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
       throw new Error('Supabase client is not configured.');
     }
     const { error } = await supabaseClient.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/login`,
+      redirectTo: `${window.location.origin}/login?type=recovery`,
     });
     if (error) {
       throw new Error(error.message);
     }
+  }, []);
+
+  const updatePassword = useCallback(async (newPassword: string) => {
+    if (!supabaseClient) {
+      throw new Error('Supabase client is not configured.');
+    }
+    const { error } = await supabaseClient.auth.updateUser({
+      password: newPassword,
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+    isPasswordRecoveryRef.current = false;
+    setIsPasswordRecovery(false);
+    await supabaseClient.auth.signOut();
+    setSession(null);
+    window.history.replaceState(null, '', '/login');
+  }, []);
+
+  const cancelPasswordRecovery = useCallback(async () => {
+    isPasswordRecoveryRef.current = false;
+    setIsPasswordRecovery(false);
+    if (supabaseClient) {
+      await supabaseClient.auth.signOut();
+    }
+    setSession(null);
+    window.history.replaceState(null, '', '/login');
   }, []);
 
   const signOut = useCallback(async () => {
@@ -307,8 +366,9 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
   return {
     isConfigured: isSupabaseFrontendConfigured,
     isAuthReady,
-    isConnected: isSupabaseFrontendConfigured && Boolean(session),
-    requiresLogin: isSupabaseFrontendConfigured && isAuthReady && !session,
+    isConnected: isSupabaseFrontendConfigured && Boolean(session) && !isPasswordRecovery,
+    requiresLogin: isSupabaseFrontendConfigured && isAuthReady && (!session || isPasswordRecovery),
+    isPasswordRecovery,
     session,
     user,
     userEmail,
@@ -324,6 +384,8 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
     verifySignUpOtp,
     resendSignUpOtp,
     sendPasswordReset,
+    updatePassword,
+    cancelPasswordRecovery,
     signOut,
   };
 }

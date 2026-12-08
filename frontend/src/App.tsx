@@ -1334,12 +1334,15 @@ export function App() {
       <MotionConfig reducedMotion="user">
         <AuthPage
           initialError={auth.authError}
+          isPasswordRecovery={auth.isPasswordRecovery}
           onSignIn={auth.signIn}
           onSignInWithGoogle={auth.signInWithGoogle}
           onSignUpWithOtp={auth.signUpWithOtp}
           onVerifySignUpOtp={auth.verifySignUpOtp}
           onResendSignUpOtp={auth.resendSignUpOtp}
           onSendPasswordReset={auth.sendPasswordReset}
+          onUpdatePassword={auth.updatePassword}
+          onCancelPasswordRecovery={auth.cancelPasswordRecovery}
         />
         <ToastBanner toasts={toasts} onDismiss={dismissToast} />
       </MotionConfig>

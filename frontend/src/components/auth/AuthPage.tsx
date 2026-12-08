@@ -12,7 +12,7 @@ import {
 import { NormiSealLogo, NorminianPublicationLogo } from '../brand/BrandLogos';
 import { UiButton } from '../common/UiButton';
 
-type AuthView = 'login' | 'signup';
+type AuthView = 'login' | 'signup' | 'reset-password';
 
 const REMEMBERED_EMAIL_KEY = 'normi_pub_remembered_email';
 const REMEMBERED_CREDENTIALS_KEY = 'normi_pub_remembered_credentials';
@@ -64,6 +64,7 @@ function clearRememberedCredentials(): void {
 
 interface AuthPageProps {
   initialError?: string | null;
+  isPasswordRecovery?: boolean;
   onSignIn: (email: string, password: string) => Promise<void>;
   onSignInWithGoogle?: () => Promise<void>;
   onSignUpWithOtp: (
@@ -74,6 +75,8 @@ interface AuthPageProps {
   onVerifySignUpOtp?: (email: string, token: string) => Promise<void>;
   onResendSignUpOtp?: (email: string) => Promise<void>;
   onSendPasswordReset?: (email: string) => Promise<void>;
+  onUpdatePassword?: (newPassword: string) => Promise<void>;
+  onCancelPasswordRecovery?: () => Promise<void>;
 }
 
 function getTimeOfDayGreeting(): string {
@@ -85,12 +88,17 @@ function getTimeOfDayGreeting(): string {
 
 export function AuthPage({
   initialError = null,
+  isPasswordRecovery = false,
   onSignIn,
   onSignUpWithOtp,
   onSendPasswordReset,
+  onUpdatePassword,
+  onCancelPasswordRecovery,
 }: AuthPageProps) {
   const initialRemembered = useRef(readRememberedCredentials());
-  const [view, setView] = useState<AuthView>('login');
+  const [view, setView] = useState<AuthView>(isPasswordRecovery ? 'reset-password' : 'login');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [rememberMe, setRememberMe] = useState<boolean>(initialRemembered.current.remember);
   const [email, setEmail] = useState<string>(initialRemembered.current.email);
   const [password, setPassword] = useState<string>(initialRemembered.current.password);
@@ -120,6 +128,18 @@ export function AuthPage({
     }, 60_000);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (isPasswordRecovery) {
+      setView('reset-password');
+      setErrorMsg(null);
+      setSuccessMsg(null);
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setShowPassword(false);
+      setShowConfirmPassword(false);
+    }
+  }, [isPasswordRecovery]);
 
   const switchView = (next: AuthView) => {
     setView(next);
@@ -196,6 +216,40 @@ export function AuthPage({
       setResetError(err instanceof Error ? err.message : 'Unable to send password reset email.');
     } finally {
       setResetLoading(false);
+    }
+  };
+
+  const handleUpdatePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!newPassword || newPassword.length < 6) {
+      setErrorMsg('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMsg('Passwords do not match.');
+      return;
+    }
+    if (!onUpdatePassword) {
+      setErrorMsg('Password update is not available right now.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      await onUpdatePassword(newPassword);
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setShowPassword(false);
+      setShowConfirmPassword(false);
+      setView('login');
+      setSuccessMsg('Your password has been updated! Please log in with your new password.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update password. Please request a new reset link.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -306,8 +360,17 @@ export function AuthPage({
             <h1
               className={`${view === 'login' ? 'mt-1' : 'mt-4'} text-[22px] font-bold tracking-[-0.025em] text-ink-primary`}
             >
-              {view === 'login' ? 'Welcome to Publication Department' : 'Create your account'}
+              {view === 'login'
+                ? 'Welcome to Publication Department'
+                : view === 'signup'
+                  ? 'Create your account'
+                  : 'Set your new password'}
             </h1>
+            {view === 'reset-password' && (
+              <p className="mt-1.5 text-[13px] text-ink-secondary">
+                Enter a new password for your NORMI Publication account.
+              </p>
+            )}
           </div>
 
           {successMsg && (
@@ -582,6 +645,100 @@ export function AuthPage({
                   className="font-semibold text-brand hover:underline"
                 >
                   Log In
+                </button>
+              </p>
+            </div>
+          )}
+
+          {/* VIEW 3: SET NEW PASSWORD (AFTER RESET LINK CONFIRMATION) */}
+          {view === 'reset-password' && (
+            <div key="reset-password-view" className="mt-7 space-y-4">
+              <form
+                key="reset-password-form"
+                onSubmit={handleUpdatePasswordSubmit}
+                autoComplete="off"
+                className="space-y-3"
+              >
+                <div className="relative flex items-center">
+                  <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
+                  <input
+                    name="new_password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="New Password (min. 6 characters)"
+                    className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary"
+                  >
+                    {showPassword ? (
+                      <EyeClosed className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="relative flex items-center">
+                  <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
+                  <input
+                    name="confirm_new_password"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    placeholder="Confirm New Password"
+                    className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary"
+                  >
+                    {showConfirmPassword ? (
+                      <EyeClosed className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="pt-1">
+                  <UiButton
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    disabled={isLoading}
+                  >
+                    {isLoading ? 'Updating Password...' : 'Update Password'}
+                  </UiButton>
+                </div>
+
+                {errorMsg && (
+                  <p role="alert" className="text-center text-[12.5px] font-medium text-[#991B1B]">
+                    {errorMsg}
+                  </p>
+                )}
+              </form>
+
+              <p className="pt-2 text-center text-[13px] text-ink-secondary">
+                Remembered your password?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onCancelPasswordRecovery?.();
+                    switchView('login');
+                  }}
+                  className="font-semibold text-brand hover:underline"
+                >
+                  Back to Log In
                 </button>
               </p>
             </div>
