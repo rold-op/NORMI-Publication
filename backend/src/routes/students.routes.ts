@@ -67,16 +67,36 @@ async function hydratePortraitSignedUrls(
   }));
 }
 
-studentsRouter.get('/', async (_req: AuthenticatedRequest, res: Response, next) => {
-  try {
-    const supabase = getSupabaseAdmin();
+const SUPABASE_PAGE_SIZE = 1000;
+
+async function fetchAllStudentsFromDb(): Promise<StudentWithRecordsDTO[]> {
+  const supabase = getSupabaseAdmin();
+  const allStudents: StudentWithRecordsDTO[] = [];
+  let offset = 0;
+
+  while (true) {
     const { data, error } = await supabase
       .from('students')
       .select('*, records:student_academic_records(*)')
-      .order('last_name', { ascending: true });
+      .order('last_name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(offset, offset + SUPABASE_PAGE_SIZE - 1);
 
     if (error) throw new Error(error.message);
-    const hydrated = await hydratePortraitSignedUrls((data ?? []) as StudentWithRecordsDTO[]);
+    if (!data || data.length === 0) break;
+
+    allStudents.push(...(data as StudentWithRecordsDTO[]));
+    if (data.length < SUPABASE_PAGE_SIZE) break;
+    offset += SUPABASE_PAGE_SIZE;
+  }
+
+  return allStudents;
+}
+
+studentsRouter.get('/', async (_req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const allStudents = await fetchAllStudentsFromDb();
+    const hydrated = await hydratePortraitSignedUrls(allStudents);
     res.json({ students: hydrated });
   } catch (err) {
     next(err);
@@ -314,21 +334,7 @@ studentsRouter.post(
       }
 
       const summary = await commitCsvRows(parsed.data.rows);
-      const supabase = getSupabaseAdmin();
-      const allStudents: StudentWithRecordsDTO[] = [];
-      const PAGE_SIZE = 1000;
-      let offset = 0;
-      while (true) {
-        const { data: pageData, error: pageErr } = await supabase
-          .from('students')
-          .select('*, records:student_academic_records(*)')
-          .order('last_name', { ascending: true })
-          .range(offset, offset + PAGE_SIZE - 1);
-        if (pageErr || !pageData || pageData.length === 0) break;
-        allStudents.push(...(pageData as StudentWithRecordsDTO[]));
-        if (pageData.length < PAGE_SIZE) break;
-        offset += PAGE_SIZE;
-      }
+      const allStudents = await fetchAllStudentsFromDb();
 
       await recordAuditLog({
         actorId: req.boardMember?.id,
@@ -353,15 +359,8 @@ studentsRouter.get('/export/count', async (req: AuthenticatedRequest, res: Respo
       return;
     }
 
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase
-      .from('students')
-      .select('*, records:student_academic_records(*)')
-      .order('last_name', { ascending: true });
-
-    if (error) throw new Error(error.message);
-
-    const matched = filterRecordsForCsvExport((data ?? []) as StudentWithRecordsDTO[], parsed.data);
+    const allStudents = await fetchAllStudentsFromDb();
+    const matched = filterRecordsForCsvExport(allStudents, parsed.data);
     const filename = buildExportCsvFilename(parsed.data);
 
     res.json({
@@ -381,15 +380,8 @@ studentsRouter.get('/export/csv', async (req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase
-      .from('students')
-      .select('*, records:student_academic_records(*)')
-      .order('last_name', { ascending: true });
-
-    if (error) throw new Error(error.message);
-
-    const matched = filterRecordsForCsvExport((data ?? []) as StudentWithRecordsDTO[], parsed.data);
+    const allStudents = await fetchAllStudentsFromDb();
+    const matched = filterRecordsForCsvExport(allStudents, parsed.data);
     const filename = buildExportCsvFilename(parsed.data);
 
     const header = [

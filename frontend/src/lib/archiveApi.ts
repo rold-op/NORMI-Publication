@@ -88,6 +88,32 @@ async function insertClientAuditLog(
   return (data as EditorialAuditLogDTO | null) ?? null;
 }
 
+const SUPABASE_PAGE_SIZE = 1000;
+
+async function fetchAllStudentsClient(): Promise<StudentWithRecordsDTO[]> {
+  if (!supabaseClient) return [];
+  const allStudents: StudentWithRecordsDTO[] = [];
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await supabaseClient
+      .from('students')
+      .select('*, records:student_academic_records(*)')
+      .order('last_name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(offset, offset + SUPABASE_PAGE_SIZE - 1);
+
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) break;
+
+    allStudents.push(...(data as StudentWithRecordsDTO[]));
+    if (data.length < SUPABASE_PAGE_SIZE) break;
+    offset += SUPABASE_PAGE_SIZE;
+  }
+
+  return allStudents;
+}
+
 export async function fetchFullArchive(): Promise<ArchiveStoreState> {
   try {
     const [studentsRes, yearbooksRes, papersRes, boardRes, logsRes] = await Promise.all([
@@ -110,11 +136,8 @@ export async function fetchFullArchive(): Promise<ArchiveStoreState> {
       throw err;
     }
 
-    const [studentsQ, yearbooksQ, papersQ, boardQ, logsQ] = await Promise.all([
-      supabaseClient
-        .from('students')
-        .select('*, records:student_academic_records(*)')
-        .order('last_name', { ascending: true }),
+    const [allStudents, yearbooksQ, papersQ, boardQ, logsQ] = await Promise.all([
+      fetchAllStudentsClient(),
       supabaseClient.from('yearbooks').select('*').order('school_year', { ascending: false }),
       supabaseClient.from('school_papers').select('*').order('created_at', { ascending: false }),
       supabaseClient
@@ -129,15 +152,12 @@ export async function fetchFullArchive(): Promise<ArchiveStoreState> {
         .limit(50),
     ]);
 
-    if (studentsQ.error) throw new Error(studentsQ.error.message);
     if (yearbooksQ.error) throw new Error(yearbooksQ.error.message);
     if (papersQ.error) throw new Error(papersQ.error.message);
     if (boardQ.error) throw new Error(boardQ.error.message);
     if (logsQ.error) throw new Error(logsQ.error.message);
 
-    const hydratedStudents = await hydrateClientPortraitUrls(
-      (studentsQ.data ?? []) as StudentWithRecordsDTO[]
-    );
+    const hydratedStudents = await hydrateClientPortraitUrls(allStudents);
 
     return {
       students: hydratedStudents,
@@ -408,20 +428,7 @@ export async function commitCsvRowsInDb(
       actorName
     );
 
-    const allStudents: StudentWithRecordsDTO[] = [];
-    const PAGE_SIZE = 1000;
-    let offset = 0;
-    while (true) {
-      const { data: pageData, error: pageErr } = await supabaseClient
-        .from('students')
-        .select('*, records:student_academic_records(*)')
-        .order('last_name', { ascending: true })
-        .range(offset, offset + PAGE_SIZE - 1);
-      if (pageErr || !pageData || pageData.length === 0) break;
-      allStudents.push(...(pageData as StudentWithRecordsDTO[]));
-      if (pageData.length < PAGE_SIZE) break;
-      offset += PAGE_SIZE;
-    }
+    const allStudents = await fetchAllStudentsClient();
     const hydrated = await hydrateClientPortraitUrls(allStudents);
 
     return {
