@@ -140,7 +140,7 @@ export function StudentModal({
       setYearLevel(levels[levels.length - 1]);
       setCourseOrStrand('');
       setSection('');
-      setDeptStudentId('');
+      setDeptStudentId((latestRecord?.department_student_id ?? '').replace(/\D/g, '').slice(0, 10));
       setSchoolYear('2025-2026');
     }
   }, [mode]);
@@ -251,7 +251,12 @@ export function StudentModal({
     if (isSubmitting) return;
     setErrorMsg(null);
 
-    if (!firstName.trim() || !lastName.trim() || !address.trim() || !deptStudentId.trim()) {
+    if (mode.type === 'add-level') {
+      if (!deptStudentId.trim()) {
+        setErrorMsg('Student ID is required to attach an academic progression stage.');
+        return;
+      }
+    } else if (!firstName.trim() || !lastName.trim() || !address.trim() || !deptStudentId.trim()) {
       setErrorMsg('First name, last name, address, and student ID are required.');
       return;
     }
