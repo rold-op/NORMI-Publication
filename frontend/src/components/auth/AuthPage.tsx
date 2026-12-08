@@ -86,6 +86,118 @@ function getTimeOfDayGreeting(): string {
   return 'Good evening';
 }
 
+interface UsernameValidation {
+  isValid: boolean;
+  message: string;
+}
+
+function validateUsername(raw: string): UsernameValidation {
+  const value = raw.trim();
+  if (!value) {
+    return { isValid: false, message: 'Enter your full name or username.' };
+  }
+  if (value.length < 3) {
+    return { isValid: false, message: 'Must be at least 3 characters long.' };
+  }
+  if (value.length > 60) {
+    return { isValid: false, message: 'Must be 60 characters or fewer.' };
+  }
+  if (!/^[A-Za-z]/.test(value)) {
+    return { isValid: false, message: 'Must start with a letter.' };
+  }
+  if (/\s{2,}/.test(value)) {
+    return { isValid: false, message: 'Remove consecutive spaces.' };
+  }
+  if (!/^[A-Za-z][A-Za-z0-9 .'-]*$/.test(value)) {
+    return { isValid: false, message: 'Only letters, numbers, spaces, dots, hyphens, or apostrophes allowed.' };
+  }
+  return { isValid: true, message: 'Looks good' };
+}
+
+interface PasswordStrength {
+  hasMinLength: boolean;
+  hasUpper: boolean;
+  hasLower: boolean;
+  hasNumber: boolean;
+  hasSpecial: boolean;
+  passedCount: number;
+  isStrong: boolean;
+  label: 'Weak' | 'Fair' | 'Good' | 'Strong';
+  barColor: string;
+  textColor: string;
+  filledBars: number;
+}
+
+function evaluatePasswordStrength(pw: string): PasswordStrength {
+  const hasMinLength = pw.length >= 8;
+  const hasUpper = /[A-Z]/.test(pw);
+  const hasLower = /[a-z]/.test(pw);
+  const hasNumber = /[0-9]/.test(pw);
+  const hasSpecial = /[^A-Za-z0-9]/.test(pw);
+
+  const passedCount = [hasMinLength, hasUpper, hasLower, hasNumber, hasSpecial].filter(Boolean).length;
+  const isStrong = passedCount === 5;
+
+  if (passedCount <= 2) {
+    return {
+      hasMinLength,
+      hasUpper,
+      hasLower,
+      hasNumber,
+      hasSpecial,
+      passedCount,
+      isStrong,
+      label: 'Weak',
+      barColor: 'bg-[#DC2626]',
+      textColor: 'text-[#DC2626]',
+      filledBars: 1,
+    };
+  }
+  if (passedCount === 3) {
+    return {
+      hasMinLength,
+      hasUpper,
+      hasLower,
+      hasNumber,
+      hasSpecial,
+      passedCount,
+      isStrong,
+      label: 'Fair',
+      barColor: 'bg-[#D97706]',
+      textColor: 'text-[#D97706]',
+      filledBars: 2,
+    };
+  }
+  if (passedCount === 4) {
+    return {
+      hasMinLength,
+      hasUpper,
+      hasLower,
+      hasNumber,
+      hasSpecial,
+      passedCount,
+      isStrong,
+      label: 'Good',
+      barColor: 'bg-[#2E8B57]',
+      textColor: 'text-[#2E8B57]',
+      filledBars: 3,
+    };
+  }
+  return {
+    hasMinLength,
+    hasUpper,
+    hasLower,
+    hasNumber,
+    hasSpecial,
+    passedCount,
+    isStrong,
+    label: 'Strong',
+    barColor: 'bg-[#17582D]',
+    textColor: 'text-[#17582D]',
+    filledBars: 4,
+  };
+}
+
 export function AuthPage({
   initialError = null,
   isPasswordRecovery = false,
@@ -253,6 +365,12 @@ export function AuthPage({
     }
   };
 
+  const signupUsernameCheck = validateUsername(signupFullName);
+  const signupPasswordStrength = evaluatePasswordStrength(signupPassword);
+  const signupEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(signupEmail.trim());
+  const signupPasswordsMatch =
+    signupConfirmPassword.length > 0 && signupPassword === signupConfirmPassword;
+
   const handleSignUpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -262,8 +380,18 @@ export function AuthPage({
       setErrorMsg('Please fill in your full name, email address, and password.');
       return;
     }
-    if (signupPassword.length < 6) {
-      setErrorMsg('Password must be at least 6 characters long.');
+    if (!signupUsernameCheck.isValid) {
+      setErrorMsg(`Full Name / Username: ${signupUsernameCheck.message}`);
+      return;
+    }
+    if (!signupEmailValid) {
+      setErrorMsg('Please enter a valid email address.');
+      return;
+    }
+    if (!signupPasswordStrength.isStrong) {
+      setErrorMsg(
+        'Password must be at least 8 characters and include 1 uppercase letter, 1 lowercase letter, 1 number, and 1 special character.'
+      );
       return;
     }
     if (signupPassword !== signupConfirmPassword) {
@@ -526,96 +654,194 @@ export function AuthPage({
                 autoComplete="off"
                 className="space-y-3"
               >
-                <div className="relative flex items-center">
-                  <User className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
-                  <input
-                    key="signup-full-name"
-                    name="reg_full_name"
-                    type="text"
-                    autoComplete="off"
-                    readOnly={!signupFieldsUnlocked}
-                    onFocus={() => setSignupFieldsUnlocked(true)}
-                    onPointerDown={() => setSignupFieldsUnlocked(true)}
-                    value={signupFullName}
-                    onChange={(e) => setSignupFullName(e.target.value)}
-                    placeholder="Full Name"
-                    className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-4 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
-                  />
-                </div>
-
-                <div className="relative flex items-center">
-                  <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
-                  <input
-                    key="signup-email"
-                    name="reg_contact_addr"
-                    type="email"
-                    autoComplete="one-time-code"
-                    readOnly={!signupFieldsUnlocked}
-                    onFocus={() => setSignupFieldsUnlocked(true)}
-                    onPointerDown={() => setSignupFieldsUnlocked(true)}
-                    value={signupEmail}
-                    onChange={(e) => setSignupEmail(e.target.value)}
-                    placeholder="Enter Email"
-                    className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-4 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
-                  />
-                </div>
-
-                <div className="relative flex items-center">
-                  <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
-                  <input
-                    key="signup-password"
-                    name="reg_secret_key"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    readOnly={!signupFieldsUnlocked}
-                    onFocus={() => setSignupFieldsUnlocked(true)}
-                    onPointerDown={() => setSignupFieldsUnlocked(true)}
-                    value={signupPassword}
-                    onChange={(e) => setSignupPassword(e.target.value)}
-                    placeholder="Password (min. 6 characters)"
-                    className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary"
-                  >
-                    {showPassword ? (
-                      <EyeClosed className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
+                <div>
+                  <div className="relative flex items-center">
+                    <User className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
+                    <input
+                      key="signup-full-name"
+                      name="reg_full_name"
+                      type="text"
+                      autoComplete="off"
+                      readOnly={!signupFieldsUnlocked}
+                      onFocus={() => setSignupFieldsUnlocked(true)}
+                      onPointerDown={() => setSignupFieldsUnlocked(true)}
+                      value={signupFullName}
+                      onChange={(e) => setSignupFullName(e.target.value)}
+                      placeholder="Full Name / Username"
+                      className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-10 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
+                    />
+                    {signupFullName.trim().length > 0 && (
+                      <span className="pointer-events-none absolute right-3 flex items-center">
+                        {signupUsernameCheck.isValid ? (
+                          <CheckCircle className="h-4 w-4 text-brand" />
+                        ) : (
+                          <WarningTriangle className="h-4 w-4 text-[#DC2626]" />
+                        )}
+                      </span>
                     )}
-                  </button>
+                  </div>
+                  {signupFullName.trim().length > 0 && (
+                    <p
+                      className={`mt-1 px-1 text-[11.5px] font-medium ${
+                        signupUsernameCheck.isValid ? 'text-brand' : 'text-[#DC2626]'
+                      }`}
+                    >
+                      {signupUsernameCheck.message}
+                    </p>
+                  )}
                 </div>
 
-                <div className="relative flex items-center">
-                  <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
-                  <input
-                    key="signup-confirm-password"
-                    name="reg_secret_confirm"
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    readOnly={!signupFieldsUnlocked}
-                    onFocus={() => setSignupFieldsUnlocked(true)}
-                    onPointerDown={() => setSignupFieldsUnlocked(true)}
-                    value={signupConfirmPassword}
-                    onChange={(e) => setSignupConfirmPassword(e.target.value)}
-                    placeholder="Confirm Password"
-                    className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword((prev) => !prev)}
-                    aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary"
-                  >
-                    {showConfirmPassword ? (
-                      <EyeClosed className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
+                <div>
+                  <div className="relative flex items-center">
+                    <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
+                    <input
+                      key="signup-email"
+                      name="reg_contact_addr"
+                      type="email"
+                      autoComplete="one-time-code"
+                      readOnly={!signupFieldsUnlocked}
+                      onFocus={() => setSignupFieldsUnlocked(true)}
+                      onPointerDown={() => setSignupFieldsUnlocked(true)}
+                      value={signupEmail}
+                      onChange={(e) => setSignupEmail(e.target.value)}
+                      placeholder="Enter Email"
+                      className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-10 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
+                    />
+                    {signupEmail.trim().length > 0 && (
+                      <span className="pointer-events-none absolute right-3 flex items-center">
+                        {signupEmailValid ? (
+                          <CheckCircle className="h-4 w-4 text-brand" />
+                        ) : (
+                          <WarningTriangle className="h-4 w-4 text-[#DC2626]" />
+                        )}
+                      </span>
                     )}
-                  </button>
+                  </div>
+                  {signupEmail.trim().length > 0 && !signupEmailValid && (
+                    <p className="mt-1 px-1 text-[11.5px] font-medium text-[#DC2626]">
+                      Enter a valid email address (e.g. name@normi.edu.ph).
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="relative flex items-center">
+                    <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
+                    <input
+                      key="signup-password"
+                      name="reg_secret_key"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      readOnly={!signupFieldsUnlocked}
+                      onFocus={() => setSignupFieldsUnlocked(true)}
+                      onPointerDown={() => setSignupFieldsUnlocked(true)}
+                      value={signupPassword}
+                      onChange={(e) => setSignupPassword(e.target.value)}
+                      placeholder="Password"
+                      className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary"
+                    >
+                      {showPassword ? (
+                        <EyeClosed className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Password Strength Meter & Live Rules */}
+                  {signupPassword.length > 0 && (
+                    <div className="mt-2 rounded-[12px] bg-[#F6F8F6] px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="grid flex-1 grid-cols-4 gap-1.5">
+                          {[1, 2, 3, 4].map((seg) => (
+                            <span
+                              key={seg}
+                              className={`h-1.5 rounded-full transition-colors duration-200 ${
+                                seg <= signupPasswordStrength.filledBars
+                                  ? signupPasswordStrength.barColor
+                                  : 'bg-[#DDE6DF]'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span
+                          className={`text-[11.5px] font-semibold ${signupPasswordStrength.textColor}`}
+                        >
+                          {signupPasswordStrength.label}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                        {[
+                          { ok: signupPasswordStrength.hasMinLength, label: '8+ characters' },
+                          { ok: signupPasswordStrength.hasUpper, label: '1 uppercase (A-Z)' },
+                          { ok: signupPasswordStrength.hasLower, label: '1 lowercase (a-z)' },
+                          { ok: signupPasswordStrength.hasNumber, label: '1 number (0-9)' },
+                          { ok: signupPasswordStrength.hasSpecial, label: '1 special (!@#$)' },
+                        ].map((rule) => (
+                          <span
+                            key={rule.label}
+                            className={`inline-flex items-center gap-1.5 font-medium ${
+                              rule.ok ? 'text-brand' : 'text-ink-secondary/80'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                rule.ok ? 'bg-brand' : 'bg-ink-secondary/40'
+                              }`}
+                            />
+                            {rule.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="relative flex items-center">
+                    <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
+                    <input
+                      key="signup-confirm-password"
+                      name="reg_secret_confirm"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      readOnly={!signupFieldsUnlocked}
+                      onFocus={() => setSignupFieldsUnlocked(true)}
+                      onPointerDown={() => setSignupFieldsUnlocked(true)}
+                      value={signupConfirmPassword}
+                      onChange={(e) => setSignupConfirmPassword(e.target.value)}
+                      placeholder="Confirm Password"
+                      className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeClosed className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  {signupConfirmPassword.length > 0 && (
+                    <p
+                      className={`mt-1 px-1 text-[11.5px] font-medium ${
+                        signupPasswordsMatch ? 'text-brand' : 'text-[#DC2626]'
+                      }`}
+                    >
+                      {signupPasswordsMatch ? 'Passwords match' : 'Passwords do not match'}
+                    </p>
+                  )}
                 </div>
 
                 <div className="pt-1">
