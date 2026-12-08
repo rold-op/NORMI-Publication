@@ -190,7 +190,7 @@ export function NorminianPublicationLogo({
       {imageSrc ? (
         <img
           src={imageSrc}
-          alt="Norminian Publication Press Crest"
+          alt="Norminian Aperture Press Crest"
           className="h-full w-full object-contain"
         />
       ) : (
@@ -201,7 +201,7 @@ export function NorminianPublicationLogo({
           fill="none"
           className="h-full w-full"
           role="img"
-          aria-label="Norminian Publication Press Crest"
+          aria-label="Norminian Aperture Press Crest"
         >
           <defs>
             <path id={topArcId} d="M 24,100 A 76,76 0 1,1 176,100" />
@@ -219,7 +219,7 @@ export function NorminianPublicationLogo({
             letterSpacing="1.8"
           >
             <textPath href={`#${topArcId}`} startOffset="50%" textAnchor="middle">
-              NORMINIAN PUBLICATION
+              NORMINIAN APERTURE
             </textPath>
           </text>
           <text
@@ -230,7 +230,7 @@ export function NorminianPublicationLogo({
             letterSpacing="1.3"
           >
             <textPath href={`#${bottomArcId}`} startOffset="50%" textAnchor="middle">
-              OFFICIAL NORMINIAN PUBLICATION
+              OFFICIAL NORMINIAN APERTURE
             </textPath>
           </text>
 

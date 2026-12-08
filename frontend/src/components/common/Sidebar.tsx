@@ -104,7 +104,7 @@ export function Sidebar({
               />
               <img
                 src="/assets/publication-seal.svg"
-                alt="Norminian Publication Seal"
+                alt="Norminian Aperture Seal"
                 className="h-10 w-10 shrink-0 rounded-full"
               />
             </div>
@@ -122,7 +122,7 @@ export function Sidebar({
               Northern Mindanao Colleges, Inc.
             </p>
             <h1 className="mt-0.5 text-[15.5px] font-bold tracking-[-0.02em] text-ink-primary">
-              Norminian Publication
+              Norminian Aperture
             </h1>
             <p className="mt-0.5 text-[11px] font-medium text-ink-secondary">
               Domus Excellentia • Archival System
@@ -247,7 +247,7 @@ export function Sidebar({
           </span>
           <div>
             <p className="text-[13.5px] font-bold leading-tight text-ink-primary">
-              Norminian Publication
+              Norminian Aperture
             </p>
             <p className="text-[11px] font-medium text-ink-secondary">
               NORMI • Est. 1946
