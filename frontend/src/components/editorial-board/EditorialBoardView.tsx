@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   Plus,
-  Search,
   Shield,
   ShieldAlert,
   Trash,
@@ -13,6 +12,7 @@ import {
   type EditorialBoardDTO,
 } from '@api/contracts/editorialBoard.contract';
 import { HoverDropdown } from '../common/HoverDropdown';
+import { SearchInputWithRecents } from '../common/SearchInputWithRecents';
 import { UiButton } from '../common/UiButton';
 import { ScrollReveal } from '../motion/MotionPrimitives';
 
@@ -146,16 +146,13 @@ export function EditorialBoardView({
       {/* Filter Bar */}
       <div className="card-archival p-4 overflow-visible">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-          <div className="relative md:col-span-6">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-secondary" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search staff name, institutional ID, email, or editorial role..."
-              className="w-full rounded-xl bg-[#EDF4EF] py-2 pl-9 pr-3 text-[13px] text-ink-primary placeholder:text-ink-secondary focus:bg-[#EDF4EF] focus:outline-none"
-            />
-          </div>
+          <SearchInputWithRecents
+            storageKey="editorial-board"
+            value={search}
+            onChange={setSearch}
+            placeholder="Search staff name, institutional ID, email, or editorial role..."
+            className="md:col-span-6"
+          />
           <div className="md:col-span-3">
             <HoverDropdown
               value={divisionFilter}

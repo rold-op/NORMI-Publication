@@ -8,7 +8,6 @@ import {
   NavArrowRight,
   Plus,
   Refresh,
-  Search,
   Table2Columns,
 } from 'iconoir-react';
 import {
@@ -24,6 +23,7 @@ import {
   type StudentWithRecordsDTO,
 } from '@api/contracts/students.contract';
 import { HoverDropdown } from '../common/HoverDropdown';
+import { SearchInputWithRecents } from '../common/SearchInputWithRecents';
 import { UiButton } from '../common/UiButton';
 
 const STUDENTS_PER_PAGE = 100;
@@ -284,16 +284,13 @@ export function StudentsView({
       {/* Filter Bar (pinned, overflow-visible so hover dropdowns never clip) */}
       <div className="card-archival shrink-0 p-3.5 overflow-visible">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12">
-          <div className="relative xl:col-span-4">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-secondary" />
-            <input
-              type="text"
-              value={filters.search}
-              onChange={(e) => onUpdateFilters({ search: e.target.value })}
-              placeholder="Search name, student ID, or course..."
-              className="w-full rounded-xl bg-[#EDF4EF] py-2 pl-9 pr-3 text-[13px] text-ink-primary placeholder:text-ink-secondary focus:bg-[#EDF4EF] focus:outline-none"
-            />
-          </div>
+          <SearchInputWithRecents
+            storageKey="students"
+            value={filters.search}
+            onChange={(val) => onUpdateFilters({ search: val })}
+            placeholder="Search name, student ID, or course..."
+            className="xl:col-span-4"
+          />
 
           <div className="xl:col-span-2">
             <HoverDropdown
