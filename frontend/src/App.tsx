@@ -20,12 +20,12 @@ import type { CreateYearbookPayload, YearbookDTO } from '@api/contracts/yearbook
 import { AuthPage } from './components/auth/AuthPage';
 import { LoginSuccessBurst } from './components/auth/LoginSuccessBurst';
 import { AppShell } from './components/common/AppShell';
+import { ModuleSkeleton, SystemLoadingScreen } from './components/common/LoadingStates';
 import type { ActiveModule } from './components/common/Sidebar';
 import { ToastBanner, type ToastItem, type ToastVariant } from './components/common/ToastBanner';
 import {
   EDITORIAL_EASE,
   NormiPortalEntry,
-  SkeletonMorphCard,
 } from './components/motion/MotionPrimitives';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { BoardMemberModal } from './components/editorial-board/BoardMemberModal';
@@ -1325,9 +1325,9 @@ export function App() {
 
   if (!auth.isAuthReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F6F8F6] text-[13.5px] font-medium text-ink-secondary">
-        Connecting to Norminian Publication Archive...
-      </div>
+      <MotionConfig reducedMotion="user">
+        <SystemLoadingScreen message="Connecting to NORMI Publication Archive..." />
+      </MotionConfig>
     );
   }
 
@@ -1396,27 +1396,18 @@ export function App() {
           onExportCompleteCsv={() => setCsvExportModalOpen(true)}
         >
           <AnimatePresence mode="wait">
-            {isHydrating ? (
+            {isHydrating ||
+            (isSyncingArchive &&
+              archive.students.length === 0 &&
+              archive.boardMembers.length === 0) ? (
               <motion.div
                 key={`skeleton-${activeModule}-${dashboardSyFilter}`}
                 initial={{ opacity: 0.4 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.2, ease: EDITORIAL_EASE }}
-                className="space-y-6"
               >
-                <div className="h-14 w-72 animate-pulse rounded-xl bg-surface border border-hairline" />
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <SkeletonMorphCard heightClass="h-32" />
-                  <SkeletonMorphCard heightClass="h-32" />
-                  <SkeletonMorphCard heightClass="h-32" />
-                  <SkeletonMorphCard heightClass="h-32" />
-                </div>
-                <SkeletonMorphCard heightClass="h-72" />
-                <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                  <SkeletonMorphCard heightClass="h-64" className="lg:col-span-5" />
-                  <SkeletonMorphCard heightClass="h-64" className="lg:col-span-7" />
-                </div>
+                <ModuleSkeleton module={activeModule} />
               </motion.div>
             ) : (
               <motion.div
