@@ -24,7 +24,7 @@ const BURST_PARTICLES = Array.from({ length: 12 }, (_, idx) => {
 export function LoginSuccessBurst({ open, userName, onClose }: LoginSuccessBurstProps) {
   useEffect(() => {
     if (!open) return;
-    const timer = window.setTimeout(onClose, 1800);
+    const timer = window.setTimeout(onClose, 1000);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -149,17 +149,6 @@ export function LoginSuccessBurst({ open, userName, onClose }: LoginSuccessBurst
             >
               Opening NORMI Publication Workspace...
             </motion.p>
-
-            {/* Subtle auto-dismiss progress bar */}
-            <div className="mt-5 h-1 w-full overflow-hidden rounded-full bg-[#EDF4EF]">
-              <motion.div
-                initial={{ scaleX: 1 }}
-                animate={{ scaleX: 0 }}
-                transition={{ duration: 1.7, ease: 'linear' }}
-                style={{ transformOrigin: 'left' }}
-                className="h-full w-full rounded-full bg-[#17582D]"
-              />
-            </div>
           </motion.div>
         </motion.div>
       )}
