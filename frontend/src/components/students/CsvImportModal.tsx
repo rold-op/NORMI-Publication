@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Papa from 'papaparse';
-import { Download, Table2Columns, Upload, Xmark } from 'iconoir-react';
+import { CheckCircle, Download, Table2Columns, Upload, WarningTriangle, Xmark } from 'iconoir-react';
 import {
   DEPARTMENT_ORDER,
   formatPhoneNumber,
@@ -31,6 +31,10 @@ export function CsvImportModal({
 }: CsvImportModalProps) {
   const [previewRows, setPreviewRows] = useState<CsvPreviewRow[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dropError, setDropError] = useState<string | null>(null);
+  const dragCounterRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
 
@@ -112,8 +116,11 @@ export function CsvImportModal({
 
   const handleFileChange = (file: File | undefined) => {
     if (!file) return;
+    setDropError(null);
     if (!file.name.toLowerCase().endsWith('.csv')) {
-      onErrorToast('Invalid File', 'Please select a .csv roster file.');
+      const msg = 'Only .csv files are supported. Please drop or select a .csv roster file.';
+      setDropError(msg);
+      onErrorToast('Invalid File', msg);
       return;
     }
     const reader = new FileReader();
@@ -121,6 +128,48 @@ export function CsvImportModal({
       parseCsvString(String(reader.result ?? ''), file.name);
     };
     reader.readAsText(file);
+  };
+
+  const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current += 1;
+    setIsDragging(true);
+    setDropError(null);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current -= 1;
+    if (dragCounterRef.current <= 0) {
+      dragCounterRef.current = 0;
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current = 0;
+    setIsDragging(false);
+    const droppedFile = e.dataTransfer.files?.[0];
+    handleFileChange(droppedFile);
+  };
+
+  const handleClearFile = () => {
+    setPreviewRows([]);
+    setFileName(null);
+    setDropError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleDownloadTemplate = () => {
@@ -159,41 +208,100 @@ export function CsvImportModal({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-dashed border-hairline bg-canvas p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-soft text-brand">
-                <Table2Columns className="h-5 w-5" />
+          <div
+            onDragEnter={handleDragEnter}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            className={`flex flex-col gap-3 rounded-xl border-2 border-dashed p-5 transition-all duration-150 ${
+              isDragging
+                ? 'scale-[1.005] border-brand bg-[#EDF4EF]'
+                : dropError
+                  ? 'border-[#DC2626]/50 bg-[#FEF2F2]/60'
+                  : fileName
+                    ? 'border-brand/40 bg-[#F4F9F5]'
+                    : 'border-hairline bg-canvas hover:border-brand/40'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                    isDragging
+                      ? 'bg-brand text-white'
+                      : dropError
+                        ? 'bg-[#FEE2E2] text-[#991B1B]'
+                        : 'bg-brand-soft text-brand'
+                  }`}
+                >
+                  {isDragging ? (
+                    <Upload className="h-5 w-5" />
+                  ) : dropError ? (
+                    <WarningTriangle className="h-5 w-5" />
+                  ) : fileName ? (
+                    <CheckCircle className="h-5 w-5" />
+                  ) : (
+                    <Table2Columns className="h-5 w-5" />
+                  )}
+                </div>
+                <div>
+                  <p className="text-[13.5px] font-semibold text-ink-primary">
+                    {isDragging
+                      ? 'Drop your CSV file here to upload'
+                      : fileName
+                        ? `Loaded: ${fileName} (${previewRows.length} rows)`
+                        : 'Drag & drop your Student Roster CSV here'}
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-ink-secondary">
+                    {isDragging
+                      ? 'Release to parse and preview student records before importing.'
+                      : 'Headers: First Name, Middle Initial, Last Name, Address, Phone Number, Department, Course/Strand, Year Level, Department Student ID, School Year Graduated'}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-[13px] font-semibold text-ink-primary">
-                  {fileName ? `Loaded: ${fileName}` : 'Upload Student Roster CSV'}
-                </p>
-                <p className="text-[12px] text-ink-secondary">
-                  Headers: First Name, Middle Initial, Last Name, Address, Phone Number, Department, Course/Strand, Year Level, Department Student ID, School Year Graduated
-                </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {fileName && !isDragging && (
+                  <button
+                    type="button"
+                    onClick={handleClearFile}
+                    className="btn-tactile inline-flex items-center gap-1.5 rounded-lg bg-[#EDF4EF] px-3 py-1.5 text-[12.5px] font-medium text-ink-secondary hover:text-ink-primary"
+                  >
+                    <Xmark className="h-3.5 w-3.5" />
+                    <span>Clear</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  className="btn-tactile inline-flex items-center gap-1.5 rounded-lg bg-brand-soft px-3 py-1.5 text-[12.5px] font-medium text-ink-primary hover:text-brand"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download Template CSV</span>
+                </button>
+                <label className="btn-tactile inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-[12.5px] font-medium text-white hover:bg-brand-hover">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{fileName ? 'Replace CSV' : 'Choose CSV'}</span>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleFileChange(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleDownloadTemplate}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-lg bg-brand-soft px-3 py-1.5 text-[12.5px] font-medium text-ink-primary hover:text-brand"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Download Template CSV</span>
-              </button>
-              <label className="btn-tactile inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-[12.5px] font-medium text-white hover:bg-brand-hover">
-                <Upload className="h-3.5 w-3.5" />
-                <span>Choose CSV</span>
-                <input
-                  type="file"
-                  accept=".csv,text/csv"
-                  className="hidden"
-                  onChange={(e) => handleFileChange(e.target.files?.[0])}
-                />
-              </label>
-            </div>
+            {dropError && (
+              <div className="flex items-center gap-2 rounded-lg bg-[#FEF2F2] px-3 py-2 text-[12px] font-medium text-[#991B1B]">
+                <WarningTriangle className="h-4 w-4 shrink-0" />
+                <span>{dropError}</span>
+              </div>
+            )}
           </div>
 
           {previewRows.length > 0 && (
