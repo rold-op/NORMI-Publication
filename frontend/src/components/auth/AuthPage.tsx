@@ -422,18 +422,18 @@ export function AuthPage({
   };
 
   return (
-    <div className="grid min-h-screen w-full grid-cols-1 bg-[#FFFFFF] lg:grid-cols-12">
-      {/* Left Institutional Visual Panel */}
-      <aside
-        style={{ backgroundImage: "url('/assets/login-bg.jpg')" }}
-        className="relative hidden flex-col justify-between overflow-hidden bg-[#0D351B] bg-cover bg-center p-10 text-white lg:col-span-5 lg:flex xl:col-span-4"
-      >
-        {/* Subtle readability scrim preserving the green-and-gold wave artwork */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#0B2B16]/50 via-[#0D351B]/25 to-transparent"
-        />
+    <div
+      style={{ backgroundImage: "url('/assets/login-bg.jpg')" }}
+      className="relative grid min-h-screen w-full grid-cols-1 bg-[#0D351B] bg-cover bg-center bg-no-repeat lg:grid-cols-12"
+    >
+      {/* Subtle full-screen readability scrim preserving the green-and-gold wave artwork */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-br from-[#0B2B16]/45 via-[#0D351B]/20 to-transparent"
+      />
 
+      {/* Left Institutional Visual Panel */}
+      <aside className="relative z-10 hidden flex-col justify-between p-10 text-white lg:col-span-5 lg:flex xl:col-span-5">
         {/* Top-left brand lockup */}
         <div className="relative z-10 flex items-center gap-3.5">
           <NormiSealLogo
@@ -459,22 +459,22 @@ export function AuthPage({
           <h2 className="mt-3 text-[30px] font-bold leading-[1.18] tracking-[-0.03em] text-white">
             Preserving every Norminian milestone.
           </h2>
-          <p className="mt-3 max-w-xs text-[13.5px] leading-relaxed text-white/75">
+          <p className="mt-3 max-w-xs text-[13.5px] leading-relaxed text-white/80">
             Manage graduating portraits, student archives, yearbooks, and school papers in one
             unified publication workspace.
           </p>
         </div>
 
         {/* Bottom institutional footer */}
-        <div className="relative z-10 text-[12px] text-white/70">
+        <div className="relative z-10 text-[12px] text-white/75">
           <p className="font-semibold text-white/95">Northern Mindanao Colleges, Inc.</p>
           <p className="mt-0.5">Cabadbaran City, Agusan del Norte</p>
         </div>
       </aside>
 
-      {/* Right Clean White Authentication Workspace */}
-      <main className="flex flex-col items-center justify-center bg-[#FFFFFF] px-6 py-10 sm:px-10 lg:col-span-7 xl:col-span-8">
-        <div className="w-full max-w-[380px]">
+      {/* Right Floating White Authentication Card over Full-Screen Background */}
+      <main className="relative z-10 flex flex-col items-center justify-center px-5 py-10 sm:px-10 lg:col-span-7 xl:col-span-7">
+        <div className="w-full max-w-[430px] rounded-3xl bg-[#FFFFFF]/95 px-7 py-9 shadow-[0_24px_60px_-15px_rgba(9,35,18,0.45)] backdrop-blur-md sm:px-9 sm:py-10">
           {/* Centered Emblem + Timezone Greeting + Welcome Heading */}
           <div className="flex flex-col items-center text-center">
             <NorminianPublicationLogo
