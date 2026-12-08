@@ -538,7 +538,7 @@ export function AuthPage({
                     fullWidth
                     disabled={isLoading}
                   >
-                    {isLoading ? 'Sending 6-Digit Code...' : 'Send 6-Digit Code'}
+                    {isLoading ? 'Signing up...' : 'Sign up'}
                   </UiButton>
                 </div>
 
