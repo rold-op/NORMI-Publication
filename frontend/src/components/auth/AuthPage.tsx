@@ -15,6 +15,52 @@ import { UiButton } from '../common/UiButton';
 type AuthView = 'login' | 'signup';
 
 const REMEMBERED_EMAIL_KEY = 'normi_pub_remembered_email';
+const REMEMBERED_CREDENTIALS_KEY = 'normi_pub_remembered_credentials';
+
+function readRememberedCredentials(): { remember: boolean; email: string; password: string } {
+  if (typeof window === 'undefined') {
+    return { remember: false, email: '', password: '' };
+  }
+  try {
+    const raw = window.localStorage.getItem(REMEMBERED_CREDENTIALS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { email?: string; password?: string };
+      return {
+        remember: true,
+        email: typeof parsed.email === 'string' ? parsed.email : '',
+        password: typeof parsed.password === 'string' ? parsed.password : '',
+      };
+    }
+    const legacyEmail = window.localStorage.getItem(REMEMBERED_EMAIL_KEY);
+    if (legacyEmail) {
+      return { remember: true, email: legacyEmail, password: '' };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { remember: false, email: '', password: '' };
+}
+
+function saveRememberedCredentials(email: string, password: string): void {
+  try {
+    window.localStorage.setItem(
+      REMEMBERED_CREDENTIALS_KEY,
+      JSON.stringify({ email: email.trim(), password })
+    );
+    window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearRememberedCredentials(): void {
+  try {
+    window.localStorage.removeItem(REMEMBERED_CREDENTIALS_KEY);
+    window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 interface AuthPageProps {
   initialError?: string | null;
@@ -45,24 +91,14 @@ export function AuthPage({
   onResendSignUpOtp,
   onSendPasswordReset,
 }: AuthPageProps) {
+  const initialRemembered = useRef(readRememberedCredentials());
   const [view, setView] = useState<AuthView>('login');
-  const [email, setEmail] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    try {
-      return window.localStorage.getItem(REMEMBERED_EMAIL_KEY) ?? '';
-    } catch {
-      return '';
-    }
-  });
-  const [rememberMe, setRememberMe] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return Boolean(window.localStorage.getItem(REMEMBERED_EMAIL_KEY));
-    } catch {
-      return false;
-    }
-  });
-  const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState<boolean>(initialRemembered.current.remember);
+  const [email, setEmail] = useState<string>(initialRemembered.current.email);
+  const [password, setPassword] = useState<string>(initialRemembered.current.password);
+  const [loginFieldsUnlocked, setLoginFieldsUnlocked] = useState<boolean>(
+    initialRemembered.current.remember
+  );
   const [forgotModalOpen, setForgotModalOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
@@ -142,16 +178,16 @@ export function AuthPage({
 
     setIsLoading(true);
     try {
-      try {
-        if (rememberMe) {
-          window.localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());
-        } else {
-          window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
-        }
-      } catch {
-        // Ignore storage errors
+      if (rememberMe) {
+        saveRememberedCredentials(email, password);
+      } else {
+        clearRememberedCredentials();
       }
       await onSignIn(email, password);
+      if (!rememberMe) {
+        setEmail('');
+        setPassword('');
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to sign in. Check your credentials.');
     } finally {
@@ -421,14 +457,30 @@ export function AuthPage({
           {/* VIEW 1: LOG IN */}
           {view === 'login' && (
             <div key="login-view" className="mt-7 space-y-4">
-              <form key="login-form" onSubmit={handleLoginSubmit} className="space-y-3">
+              <form
+                key="login-form"
+                onSubmit={handleLoginSubmit}
+                autoComplete={rememberMe ? 'on' : 'off'}
+                className="space-y-3"
+              >
                 <div className="relative flex items-center">
                   <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
+                    key={rememberMe ? 'login-email-remembered' : 'login-email-blank'}
+                    name={rememberMe ? 'email' : 'login_contact_addr'}
                     type="email"
-                    autoComplete="email"
+                    autoComplete={rememberMe ? 'email' : 'one-time-code'}
+                    readOnly={!rememberMe && !loginFieldsUnlocked}
+                    onFocus={() => setLoginFieldsUnlocked(true)}
+                    onPointerDown={() => setLoginFieldsUnlocked(true)}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      const nextEmail = e.target.value;
+                      setEmail(nextEmail);
+                      if (rememberMe) {
+                        saveRememberedCredentials(nextEmail, password);
+                      }
+                    }}
                     placeholder="Enter Email"
                     className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-4 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                   />
@@ -437,10 +489,21 @@ export function AuthPage({
                 <div className="relative flex items-center">
                   <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
+                    key={rememberMe ? 'login-password-remembered' : 'login-password-blank'}
+                    name={rememberMe ? 'password' : 'login_secret_key'}
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
+                    autoComplete={rememberMe ? 'current-password' : 'new-password'}
+                    readOnly={!rememberMe && !loginFieldsUnlocked}
+                    onFocus={() => setLoginFieldsUnlocked(true)}
+                    onPointerDown={() => setLoginFieldsUnlocked(true)}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      const nextPassword = e.target.value;
+                      setPassword(nextPassword);
+                      if (rememberMe) {
+                        saveRememberedCredentials(email, nextPassword);
+                      }
+                    }}
                     placeholder="Password"
                     className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-11 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                   />
@@ -466,12 +529,14 @@ export function AuthPage({
                       onChange={(e) => {
                         const next = e.target.checked;
                         setRememberMe(next);
-                        if (!next) {
-                          try {
-                            window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
-                          } catch {
-                            // Ignore storage errors
-                          }
+                        if (next) {
+                          setLoginFieldsUnlocked(true);
+                          saveRememberedCredentials(email, password);
+                        } else {
+                          clearRememberedCredentials();
+                          setEmail('');
+                          setPassword('');
+                          setLoginFieldsUnlocked(false);
                         }
                       }}
                       className="h-4 w-4 cursor-pointer rounded accent-[#17582D]"
