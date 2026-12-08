@@ -11,12 +11,14 @@ import type {
 } from '@api/contracts/schoolPapers.contract';
 import {
   isGraduatingTier,
+  isVerifiedAlumniArchiveRecord,
   type AcademicRecordDTO,
   type CsvExportOptions,
   type CsvPreviewRow,
   type StudentWithRecordsDTO,
 } from '@api/contracts/students.contract';
 import type { CreateYearbookPayload, YearbookDTO } from '@api/contracts/yearbooks.contract';
+import { AlumniArchiveView } from './components/alumni/AlumniArchiveView';
 import { AuthPage } from './components/auth/AuthPage';
 import { LoginSuccessBurst } from './components/auth/LoginSuccessBurst';
 import { AppShell } from './components/common/AppShell';
@@ -59,6 +61,7 @@ import {
   toggleBoardMemberStatusInDb,
   updateStudentInDb,
   uploadPortraitInDb,
+  verifyAcademicRecordInDb,
 } from './lib/archiveApi';
 import { buildInitialSeedState, type ArchiveStoreState } from './lib/seedData';
 import { isSupabaseFrontendConfigured, supabaseClient } from './lib/supabaseClient';
@@ -1323,6 +1326,149 @@ export function App() {
     addToast('Staff Removed', `${member.full_name} was removed from Editorial Board.`, 'info');
   };
 
+  const handleToggleVerifyGraduate = async (
+    student: StudentWithRecordsDTO,
+    record: AcademicRecordDTO,
+    nextVerified: boolean
+  ) => {
+    const fullName = `${student.first_name} ${student.last_name}`.trim();
+    if (nextVerified && (!record.photo_url || !record.photo_url.trim())) {
+      addToast(
+        'Portrait Required',
+        'Upload a graduating portrait photo first before verifying for the Alumni Archive.',
+        'error'
+      );
+      return;
+    }
+
+    if (auth.isConnected) {
+      try {
+        const updatedRecord = await verifyAcademicRecordInDb(
+          student.id,
+          record.id,
+          nextVerified,
+          fullName,
+          actorName
+        );
+        setArchive((prev) => ({
+          ...prev,
+          students: prev.students.map((st) =>
+            st.id === student.id
+              ? {
+                  ...st,
+                  records: st.records.map((rec) =>
+                    rec.id === record.id
+                      ? {
+                          ...rec,
+                          is_verified: updatedRecord.is_verified,
+                          verified_at: updatedRecord.verified_at,
+                        }
+                      : rec
+                  ),
+                }
+              : st
+          ),
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `${nextVerified ? 'Verified' : 'Unverified'} graduate record for ${fullName} (${record.department}).`,
+            'Student Record'
+          ),
+        }));
+        setStudentInfoTarget((prev) =>
+          prev && prev.record.id === record.id
+            ? {
+                student: {
+                  ...prev.student,
+                  records: prev.student.records.map((rec) =>
+                    rec.id === record.id
+                      ? {
+                          ...rec,
+                          is_verified: updatedRecord.is_verified,
+                          verified_at: updatedRecord.verified_at,
+                        }
+                      : rec
+                  ),
+                },
+                record: {
+                  ...prev.record,
+                  is_verified: updatedRecord.is_verified,
+                  verified_at: updatedRecord.verified_at,
+                },
+              }
+            : prev
+        );
+        addToast(
+          nextVerified ? 'Graduate Verified' : 'Verification Revoked',
+          nextVerified
+            ? `${fullName} is now published in the Alumni Archive.`
+            : `${fullName} was removed from the Alumni Archive.`,
+          nextVerified ? 'success' : 'info'
+        );
+      } catch (err) {
+        addToast(
+          'Verification Failed',
+          err instanceof Error ? err.message : 'Unable to update verification status.',
+          'error'
+        );
+      }
+      return;
+    }
+
+    const verifiedAt = nextVerified ? new Date().toISOString() : null;
+    setArchive((prev) => ({
+      ...prev,
+      students: prev.students.map((st) =>
+        st.id === student.id
+          ? {
+              ...st,
+              records: st.records.map((rec) =>
+                rec.id === record.id
+                  ? { ...rec, is_verified: nextVerified, verified_at: verifiedAt }
+                  : rec
+              ),
+            }
+          : st
+      ),
+      auditLogs: appendAuditLog(
+        prev.auditLogs,
+        `${nextVerified ? 'Verified' : 'Unverified'} graduate record for ${fullName} (${record.department}).`,
+        'Student Record'
+      ),
+    }));
+    setStudentInfoTarget((prev) =>
+      prev && prev.record.id === record.id
+        ? {
+            student: {
+              ...prev.student,
+              records: prev.student.records.map((rec) =>
+                rec.id === record.id
+                  ? { ...rec, is_verified: nextVerified, verified_at: verifiedAt }
+                  : rec
+              ),
+            },
+            record: { ...prev.record, is_verified: nextVerified, verified_at: verifiedAt },
+          }
+        : prev
+    );
+    addToast(
+      nextVerified ? 'Graduate Verified' : 'Verification Revoked',
+      nextVerified
+        ? `${fullName} is now published in the Alumni Archive.`
+        : `${fullName} was removed from the Alumni Archive.`,
+      nextVerified ? 'success' : 'info'
+    );
+  };
+
+  const verifiedAlumniCount = useMemo(
+    () =>
+      archive.students.reduce(
+        (count, st) =>
+          count + st.records.filter((rec) => isVerifiedAlumniArchiveRecord(rec)).length,
+        0
+      ),
+    [archive.students]
+  );
+
   if (!auth.isAuthReady) {
     return (
       <MotionConfig reducedMotion="user">
@@ -1368,6 +1514,7 @@ export function App() {
           onSelectModule={handleSelectModule}
           counts={{
             students: archive.students.length,
+            alumniArchive: verifiedAlumniCount,
             yearbooks: archive.yearbooks.length,
             schoolPapers: archive.schoolPapers.length,
             boardMembers: archive.boardMembers.length,
@@ -1459,6 +1606,13 @@ export function App() {
                   />
                 )}
 
+                {activeModule === 'alumni-archive' && (
+                  <AlumniArchiveView
+                    students={archive.students}
+                    onExportToast={(msg) => addToast('Alumni Archive Export', msg, 'success')}
+                  />
+                )}
+
                 {activeModule === 'yearbooks' && (
                   <YearbooksView
                     yearbooks={archive.yearbooks}
@@ -1510,6 +1664,7 @@ export function App() {
         <StudentInfoModal
           target={studentInfoTarget}
           onClose={() => setStudentInfoTarget(null)}
+          onToggleVerify={handleToggleVerifyGraduate}
         />
 
         <StudentModal

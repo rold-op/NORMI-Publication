@@ -103,6 +103,88 @@ studentsRouter.get('/', async (_req: AuthenticatedRequest, res: Response, next) 
   }
 });
 
+studentsRouter.get('/alumni-archive', async (_req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const allStudents = await fetchAllStudentsFromDb();
+    const verifiedOnly = allStudents
+      .map((student) => ({
+        ...student,
+        records: (student.records ?? []).filter(
+          (rec) =>
+            rec.is_verified === true &&
+            Boolean(rec.photo_url && rec.photo_url.trim().length > 0) &&
+            ['Elementary', 'Junior High', 'Senior High', 'College'].includes(rec.department)
+        ),
+      }))
+      .filter((student) => student.records.length > 0);
+    const hydrated = await hydratePortraitSignedUrls(verifiedOnly);
+    res.json({ alumni: hydrated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+studentsRouter.patch(
+  '/:id/records/:recordId/verify',
+  requirePermission('can_import_csv'),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const studentId = String(req.params.id);
+      const recordId = String(req.params.recordId);
+      const nextVerified = Boolean(req.body?.is_verified);
+
+      const supabase = getSupabaseAdmin();
+      const { data: existing, error: fetchErr } = await supabase
+        .from('student_academic_records')
+        .select('*')
+        .eq('id', recordId)
+        .eq('student_id', studentId)
+        .single();
+
+      if (fetchErr || !existing) {
+        res.status(404).json({ error: 'Academic record not found' });
+        return;
+      }
+
+      if (nextVerified && (!existing.photo_url || String(existing.photo_url).trim().length === 0)) {
+        res.status(400).json({
+          error:
+            'A graduating portrait photo must be uploaded before verifying a record for the Alumni Archive.',
+        });
+        return;
+      }
+
+      const verifiedAt = nextVerified ? new Date().toISOString() : null;
+      const { data: updated, error: updateErr } = await supabase
+        .from('student_academic_records')
+        .update({
+          is_verified: nextVerified,
+          verified_at: verifiedAt,
+        })
+        .eq('id', recordId)
+        .eq('student_id', studentId)
+        .select('*')
+        .single();
+
+      if (updateErr || !updated) {
+        res.status(400).json({ error: updateErr?.message ?? 'Failed to update verification status' });
+        return;
+      }
+
+      await recordAuditLog({
+        actorId: req.boardMember?.id,
+        actorName: req.boardMember?.full_name ?? 'Editorial Office',
+        action: `${nextVerified ? 'Verified' : 'Unverified'} graduate record ${updated.department_student_id} (${updated.department}) for Alumni Archive.`,
+        actionType: 'Student Record',
+      });
+
+      res.json({ record: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 studentsRouter.post(
   '/',
   requirePermission('can_import_csv'),

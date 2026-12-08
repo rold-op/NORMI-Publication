@@ -135,7 +135,7 @@ export function ModuleSkeleton({ module }: { module: ActiveModule }) {
     );
   }
 
-  if (module === 'yearbooks' || module === 'school-papers') {
+  if (module === 'yearbooks' || module === 'school-papers' || module === 'alumni-archive') {
     return (
       <div className="space-y-5" aria-label="Loading publications" role="status">
         <div className="flex flex-wrap items-center justify-between gap-4">

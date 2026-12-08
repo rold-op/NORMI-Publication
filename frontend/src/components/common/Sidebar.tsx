@@ -1,6 +1,7 @@
 import {
   BookStack,
   Download,
+  GraduationCap,
   Group,
   JournalPage,
   Menu,
@@ -12,6 +13,7 @@ import {
 export type ActiveModule =
   | 'dashboard'
   | 'directory'
+  | 'alumni-archive'
   | 'yearbooks'
   | 'school-papers'
   | 'editorial-board';
@@ -21,6 +23,7 @@ interface SidebarProps {
   onSelectModule: (mod: ActiveModule) => void;
   counts: {
     students: number;
+    alumniArchive?: number;
     yearbooks: number;
     schoolPapers: number;
     boardMembers: number;
@@ -48,6 +51,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'dashboard', label: 'Overview Dashboard', icon: ViewGrid },
       { id: 'directory', label: 'Student Directory', icon: Group },
+      { id: 'alumni-archive', label: 'Alumni Archive', icon: GraduationCap },
     ],
   },
   {
@@ -74,6 +78,7 @@ export function Sidebar({
 }: SidebarProps) {
   const getCountBadge = (id: ActiveModule): number | null => {
     if (id === 'directory') return counts.students;
+    if (id === 'alumni-archive') return counts.alumniArchive ?? 0;
     if (id === 'yearbooks') return counts.yearbooks;
     if (id === 'school-papers') return counts.schoolPapers;
     if (id === 'editorial-board') return counts.boardMembers;

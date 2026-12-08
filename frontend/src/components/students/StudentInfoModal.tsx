@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Lock, Xmark } from 'iconoir-react';
+import { CheckCircle, Lock, WarningTriangle, Xmark } from 'iconoir-react';
 import {
+  ALUMNI_ARCHIVE_DEPARTMENTS,
   DEPARTMENT_ORDER,
   isGraduatingTier,
   type AcademicRecordDTO,
@@ -12,12 +14,36 @@ import { UiButton } from '../common/UiButton';
 interface StudentInfoModalProps {
   target: { student: StudentWithRecordsDTO; record: AcademicRecordDTO } | null;
   onClose: () => void;
+  onToggleVerify?: (
+    student: StudentWithRecordsDTO,
+    record: AcademicRecordDTO,
+    nextVerified: boolean
+  ) => Promise<void> | void;
 }
 
 export function StudentInfoModal({
   target,
   onClose,
+  onToggleVerify,
 }: StudentInfoModalProps) {
+  const [isUpdatingVerify, setIsUpdatingVerify] = useState(false);
+
+  const canArchiveDept = target
+    ? ALUMNI_ARCHIVE_DEPARTMENTS.includes(target.record.department)
+    : false;
+  const hasPortrait = Boolean(target?.record.photo_url && target.record.photo_url.trim().length > 0);
+  const isVerified = Boolean(target?.record.is_verified);
+
+  const handleVerifyClick = async () => {
+    if (!target || !onToggleVerify || isUpdatingVerify) return;
+    if (!isVerified && !hasPortrait) return;
+    setIsUpdatingVerify(true);
+    try {
+      await onToggleVerify(target.student, target.record, !isVerified);
+    } finally {
+      setIsUpdatingVerify(false);
+    }
+  };
   return (
     <AnimatePresence>
       {target && (
@@ -167,6 +193,51 @@ export function StudentInfoModal({
                   </p>
                 </div>
               </div>
+
+              {/* Alumni Archive Verification Gate */}
+              {canArchiveDept && onToggleVerify && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#EDF4EF] px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      {isVerified && hasPortrait ? (
+                        <CheckCircle className="h-4 w-4 shrink-0 text-brand" />
+                      ) : (
+                        <WarningTriangle className="h-4 w-4 shrink-0 text-gold-ink" />
+                      )}
+                      <p className="text-[12.5px] font-semibold text-ink-primary">
+                        {isVerified && hasPortrait
+                          ? 'Verified in Alumni Archive'
+                          : 'Pending Alumni Archive Verification'}
+                      </p>
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] text-ink-secondary">
+                      {isVerified && hasPortrait
+                        ? target.record.verified_at
+                          ? `Verified on ${new Date(target.record.verified_at).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })}`
+                          : 'Included in the official Alumni Archive & exports.'
+                        : !hasPortrait
+                          ? 'Upload a graduating portrait photo first to enable Alumni Archive verification.'
+                          : 'Portrait uploaded. Click verify to publish this graduate to the Alumni Archive.'}
+                    </p>
+                  </div>
+                  <UiButton
+                    variant={isVerified ? 'secondary' : 'primary'}
+                    size="sm"
+                    disabled={isUpdatingVerify || (!isVerified && !hasPortrait)}
+                    onClick={() => void handleVerifyClick()}
+                  >
+                    {isUpdatingVerify
+                      ? 'Updating...'
+                      : isVerified
+                        ? 'Revoke Verification'
+                        : 'Verify for Alumni Archive'}
+                  </UiButton>
+                </div>
+              )}
 
               {/* Recorded Academic Levels */}
               <div>

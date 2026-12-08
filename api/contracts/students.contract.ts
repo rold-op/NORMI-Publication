@@ -383,8 +383,23 @@ export function getAvailableSections(
   ];
 }
 
+export const ALUMNI_ARCHIVE_DEPARTMENTS: readonly Department[] = [
+  'Elementary',
+  'Junior High',
+  'Senior High',
+  'College',
+] as const;
+
 export function isGraduatingTier(department: Department, yearLevel: string): boolean {
   return GRADUATING_TIER_MAP[department] === yearLevel;
+}
+
+export function isVerifiedAlumniArchiveRecord(record: AcademicRecordDTO): boolean {
+  return (
+    record.is_verified === true &&
+    Boolean(record.photo_url && record.photo_url.trim().length > 0) &&
+    ALUMNI_ARCHIVE_DEPARTMENTS.includes(record.department)
+  );
 }
 
 export function getNextDepartment(department: Department): Department {
@@ -434,6 +449,8 @@ export interface AcademicRecordDTO {
   school_year_graduated: string | null;
   photo_url: string | null;
   photo_size_kb: number | null;
+  is_verified?: boolean;
+  verified_at?: string | null;
   created_at: string;
   updated_at: string;
 }

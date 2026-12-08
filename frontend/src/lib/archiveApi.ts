@@ -328,6 +328,68 @@ export async function addAcademicLevelInDb(
   }
 }
 
+export async function verifyAcademicRecordInDb(
+  studentId: string,
+  recordId: string,
+  isVerified: boolean,
+  studentName: string,
+  actorName: string
+): Promise<AcademicRecordDTO> {
+  try {
+    const res = await apiFetch<{ record: AcademicRecordDTO }>(
+      `/api/students/${studentId}/records/${recordId}/verify`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ is_verified: isVerified }),
+      }
+    );
+    return res.record;
+  } catch (err) {
+    if (!isNetworkFailure(err) || !supabaseClient) throw err;
+
+    const { data: existing, error: fetchErr } = await supabaseClient
+      .from('student_academic_records')
+      .select('*')
+      .eq('id', recordId)
+      .eq('student_id', studentId)
+      .single();
+
+    if (fetchErr || !existing) {
+      throw new Error(fetchErr?.message ?? 'Academic record not found');
+    }
+
+    if (isVerified && (!existing.photo_url || String(existing.photo_url).trim().length === 0)) {
+      throw new Error(
+        'A graduating portrait photo must be uploaded before verifying a record for the Alumni Archive.'
+      );
+    }
+
+    const verifiedAt = isVerified ? new Date().toISOString() : null;
+    const { data: updated, error: updateErr } = await supabaseClient
+      .from('student_academic_records')
+      .update({
+        is_verified: isVerified,
+        verified_at: verifiedAt,
+      })
+      .eq('id', recordId)
+      .eq('student_id', studentId)
+      .select('*')
+      .single();
+
+    if (updateErr || !updated) {
+      throw new Error(updateErr?.message ?? 'Unable to update verification status');
+    }
+
+    await insertClientAuditLog(
+      `${isVerified ? 'Verified' : 'Unverified'} graduate record for ${studentName} in Alumni Archive.`,
+      'Student Record',
+      actorName
+    );
+
+    return updated as AcademicRecordDTO;
+  }
+}
+
 export async function commitCsvRowsInDb(
   rows: CsvPreviewRow[],
   actorName: string
