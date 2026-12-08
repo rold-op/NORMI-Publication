@@ -423,16 +423,15 @@ export function AuthPage({
 
   return (
     <div className="grid min-h-screen w-full grid-cols-1 bg-[#FFFFFF] lg:grid-cols-12">
-      {/* Left Institutional Visual Panel (inspired by split-screen reference) */}
-      <aside className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-[#0D351B] via-[#17582D] to-[#1F6D39] p-10 text-white lg:col-span-5 lg:flex xl:col-span-4">
-        {/* Soft atmospheric archival accents */}
+      {/* Left Institutional Visual Panel */}
+      <aside
+        style={{ backgroundImage: "url('/assets/login-bg.jpg')" }}
+        className="relative hidden flex-col justify-between overflow-hidden bg-[#0D351B] bg-cover bg-center p-10 text-white lg:col-span-5 lg:flex xl:col-span-4"
+      >
+        {/* Subtle readability scrim preserving the green-and-gold wave artwork */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-[#E5A00D]/15 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-28 -left-20 h-96 w-96 rounded-full bg-white/10 blur-3xl"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#0B2B16]/50 via-[#0D351B]/25 to-transparent"
         />
 
         {/* Top-left brand lockup */}
