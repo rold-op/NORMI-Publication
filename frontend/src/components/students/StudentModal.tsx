@@ -444,7 +444,7 @@ export function StudentModal({
                   onChange={(e) =>
                     setDeptStudentId(e.target.value.replace(/\D/g, '').slice(0, 10))
                   }
-                  placeholder="2024016388"
+                  placeholder="2024016485"
                   className="tabular-nums mt-1 w-full rounded-[12px] bg-[#EDF4EF] px-3 py-2 text-[13px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
                 />
               </div>
