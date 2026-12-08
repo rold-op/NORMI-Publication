@@ -1,8 +1,11 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   ClockRotateRight,
   EditPencil,
   Lock,
+  NavArrowLeft,
+  NavArrowRight,
   Plus,
   Refresh,
   Search,
@@ -22,7 +25,8 @@ import {
 } from '@api/contracts/students.contract';
 import { HoverDropdown } from '../common/HoverDropdown';
 import { UiButton } from '../common/UiButton';
-import { ScrollReveal } from '../motion/MotionPrimitives';
+
+const STUDENTS_PER_PAGE = 100;
 
 export interface DirectoryFilters {
   search: string;
@@ -60,6 +64,9 @@ export function StudentsView({
   onOpenCsvImport,
   onOpenProgressionDrawer,
 }: StudentsViewProps) {
+  const [currentPage, setCurrentPage] = useState(1);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+
   const flatRows = students.flatMap((student) =>
     student.records.map((record) => ({ student, record }))
   );
@@ -172,10 +179,56 @@ export function StudentsView({
     return true;
   });
 
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / STUDENTS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStartIndex = (safePage - 1) * STUDENTS_PER_PAGE;
+  const paginatedRows = filteredRows.slice(pageStartIndex, pageStartIndex + STUDENTS_PER_PAGE);
+  const displayStart = filteredRows.length === 0 ? 0 : pageStartIndex + 1;
+  const displayEnd = Math.min(pageStartIndex + STUDENTS_PER_PAGE, filteredRows.length);
+
+  useEffect(() => {
+    setCurrentPage(1);
+    tableScrollRef.current?.scrollTo({ top: 0 });
+  }, [
+    filters.search,
+    filters.department,
+    filters.yearLevel,
+    filters.section,
+    filters.strand,
+    filters.course,
+    filters.photoStatus,
+    filters.schoolYear,
+  ]);
+
+  const goToPage = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(nextPage, totalPages));
+    setCurrentPage(clamped);
+    tableScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const getVisiblePageNumbers = (): Array<number | 'ellipsis'> => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages: Array<number | 'ellipsis'> = [1];
+    if (safePage > 3) pages.push('ellipsis');
+    const start = Math.max(2, safePage - 1);
+    const end = Math.min(totalPages - 1, safePage + 1);
+    for (let p = start; p <= end; p += 1) {
+      pages.push(p);
+    }
+    if (safePage < totalPages - 2) pages.push('ellipsis');
+    pages.push(totalPages);
+    return pages;
+  };
+
   return (
-    <section id="view-directory" className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <section
+      id="view-directory"
+      className="flex h-[calc(100vh-116px)] min-h-[540px] flex-col gap-4 overflow-hidden"
+    >
+      {/* Header (pinned) */}
+      <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="typo-page-title">Student Directory</h2>
           <p className="mt-1 text-[13.5px] text-ink-secondary">
@@ -194,42 +247,42 @@ export function StudentsView({
         </div>
       </div>
 
-      {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="card-archival p-5">
+      {/* 4 KPI Cards (pinned) */}
+      <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="card-archival p-3.5">
           <p className="typo-meta-header">Total Archived Students</p>
-          <p className="tabular-nums mt-2 text-[28px] font-bold leading-none tracking-[-0.03em] text-ink-primary">
-            {students.length}
+          <p className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-[-0.03em] text-ink-primary">
+            {students.length.toLocaleString()}
           </p>
-          <p className="tabular-nums mt-3.5 text-[12px] text-ink-secondary">
-            {flatRows.length} enrollment stage records
+          <p className="tabular-nums mt-2 text-[11.5px] text-ink-secondary">
+            {flatRows.length.toLocaleString()} enrollment stage records
           </p>
         </div>
-        <div className="card-archival p-5">
+        <div className="card-archival p-3.5">
           <p className="typo-meta-header">Graduating Tier Records</p>
-          <p className="tabular-nums mt-2 text-[28px] font-bold leading-none tracking-[-0.03em] text-ink-primary">
-            {graduatingAll.length}
+          <p className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-[-0.03em] text-ink-primary">
+            {graduatingAll.length.toLocaleString()}
           </p>
-          <p className="mt-3.5 text-[12px] text-ink-secondary">Portrait upload unlocked</p>
+          <p className="mt-2 text-[11.5px] text-ink-secondary">Portrait upload unlocked</p>
         </div>
-        <div className="card-archival p-5">
+        <div className="card-archival p-3.5">
           <p className="typo-meta-header">Uploaded Portraits (JPEG Ready)</p>
-          <p className="tabular-nums mt-2 text-[28px] font-bold leading-none tracking-[-0.03em] text-brand">
-            {uploadedAll.length}
+          <p className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-[-0.03em] text-brand">
+            {uploadedAll.length.toLocaleString()}
           </p>
-          <p className="mt-3.5 text-[12px] text-ink-secondary">Compressed 800×800px 80%</p>
+          <p className="mt-2 text-[11.5px] text-ink-secondary">Compressed 800×800px 80%</p>
         </div>
-        <div className="card-archival p-5">
+        <div className="card-archival p-3.5">
           <p className="typo-meta-header">Pending Graduating Photos</p>
-          <p className="tabular-nums mt-2 text-[28px] font-bold leading-none tracking-[-0.03em] text-gold-ink">
-            {pendingAll.length}
+          <p className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-[-0.03em] text-gold-ink">
+            {pendingAll.length.toLocaleString()}
           </p>
-          <p className="mt-3.5 text-[12px] text-ink-secondary">Action needed before press</p>
+          <p className="mt-2 text-[11.5px] text-ink-secondary">Action needed before press</p>
         </div>
       </div>
 
-      {/* Filter Bar (overflow-visible so hover dropdowns never clip) */}
-      <div className="card-archival p-4 overflow-visible">
+      {/* Filter Bar (pinned, overflow-visible so hover dropdowns never clip) */}
+      <div className="card-archival shrink-0 p-3.5 overflow-visible">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12">
           <div className="relative xl:col-span-4">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-secondary" />
@@ -327,10 +380,14 @@ export function StudentsView({
           />
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-secondary">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-secondary">
           <span className="tabular-nums">
-            Showing <strong className="text-ink-primary">{filteredRows.length}</strong> of{' '}
-            {flatRows.length} academic records
+            Showing{' '}
+            <strong className="text-ink-primary">
+              {displayStart.toLocaleString()}–{displayEnd.toLocaleString()}
+            </strong>{' '}
+            of <strong className="text-ink-primary">{filteredRows.length.toLocaleString()}</strong>{' '}
+            academic records ({STUDENTS_PER_PAGE} per page)
           </span>
           <UiButton variant="subtle" size="sm" onClick={onResetFilters}>
             <Refresh className="h-3.5 w-3.5" />
@@ -339,15 +396,14 @@ export function StudentsView({
         </div>
       </div>
 
-      {/* Data Table */}
-      <ScrollReveal>
-        <div className="card-archival overflow-hidden">
-        <div className="overflow-x-auto">
+      {/* Data Table (ONLY this student list scrolls; header & pagination stay pinned) */}
+      <div className="card-archival flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div ref={tableScrollRef} className="min-h-0 flex-1 overflow-auto">
           <table className="min-w-full border-collapse text-left">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-canvas">
               <tr className="border-b border-hairline bg-canvas">
                 <th className="typo-meta-header whitespace-nowrap px-4 py-3">Portrait</th>
-                <th className="typo-meta-header whitespace-nowrap px-4 py-3">Student Name &amp; Dept. ID</th>
+                <th className="typo-meta-header whitespace-nowrap px-4 py-3">Student Name &amp; ID</th>
                 <th className="typo-meta-header whitespace-nowrap px-4 py-3">Department &amp; Course / Year</th>
                 <th className="typo-meta-header whitespace-nowrap px-4 py-3 text-center">SY Graduated</th>
                 <th className="typo-meta-header whitespace-nowrap px-4 py-3">Contact &amp; Address</th>
@@ -355,14 +411,14 @@ export function StudentsView({
               </tr>
             </thead>
             <tbody className="text-[13px]">
-              {filteredRows.length === 0 ? (
+              {paginatedRows.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-10 text-center text-ink-secondary">
                     No student academic records match the active filter criteria.
                   </td>
                 </tr>
               ) : (
-                filteredRows.map(({ student, record }) => {
+                paginatedRows.map(({ student, record }) => {
                   const eligible = isGraduatingTier(record.department, record.year_level);
                   const levelCount = student.records.length;
 
@@ -499,8 +555,60 @@ export function StudentsView({
             </tbody>
           </table>
         </div>
+
+        {/* Pinned Pagination Footer */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-hairline bg-surface px-4 py-2.5 text-[12.5px] text-ink-secondary">
+          <span className="tabular-nums">
+            Page <strong className="text-ink-primary">{safePage}</strong> of{' '}
+            <strong className="text-ink-primary">{totalPages}</strong> •{' '}
+            {displayStart.toLocaleString()}–{displayEnd.toLocaleString()} of{' '}
+            {filteredRows.length.toLocaleString()}
+          </span>
+
+          <div className="flex items-center gap-1.5">
+            <UiButton
+              variant="secondary"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => goToPage(safePage - 1)}
+            >
+              <NavArrowLeft className="h-3.5 w-3.5" />
+              <span>Prev</span>
+            </UiButton>
+
+            {getVisiblePageNumbers().map((item, idx) =>
+              item === 'ellipsis' ? (
+                <span key={`e-${idx}`} className="px-1.5 text-ink-secondary">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => goToPage(item)}
+                  className={`tabular-nums inline-flex h-8 min-w-[32px] items-center justify-center rounded-[10px] px-2 text-[12.5px] font-semibold transition-colors ${
+                    item === safePage
+                      ? 'bg-brand text-white'
+                      : 'bg-[#EDF4EF] text-ink-primary hover:bg-[#DFECE3]'
+                  }`}
+                >
+                  {item}
+                </button>
+              )
+            )}
+
+            <UiButton
+              variant="secondary"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => goToPage(safePage + 1)}
+            >
+              <span>Next</span>
+              <NavArrowRight className="h-3.5 w-3.5" />
+            </UiButton>
+          </div>
         </div>
-      </ScrollReveal>
+      </div>
     </section>
   );
 }
