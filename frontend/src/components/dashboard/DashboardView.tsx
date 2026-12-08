@@ -18,11 +18,13 @@ import {
   type Department,
   type StudentWithRecordsDTO,
 } from '@api/contracts/students.contract';
+import type { ClaimingLogDTO } from '@api/contracts/claiming.contract';
 import type { EditorialAuditLogDTO } from '@api/contracts/editorialBoard.contract';
 import type { SchoolPaperDTO } from '@api/contracts/schoolPapers.contract';
 import type { YearbookDTO } from '@api/contracts/yearbooks.contract';
 import { HoverDropdown } from '../common/HoverDropdown';
 import { UiButton } from '../common/UiButton';
+import { DashboardClaimingPanel } from './DashboardClaimingPanel';
 import {
   AnimatedCounter,
   EDITORIAL_EASE,
@@ -36,6 +38,7 @@ interface DashboardViewProps {
   yearbooks: YearbookDTO[];
   schoolPapers: SchoolPaperDTO[];
   auditLogs: EditorialAuditLogDTO[];
+  claimingLogs: ClaimingLogDTO[];
   selectedSchoolYear: string;
   availableSchoolYears: string[];
   onChangeSchoolYear: (sy: string) => void;
@@ -47,6 +50,7 @@ interface DashboardViewProps {
   }) => void;
   onNavigateYearbooks: () => void;
   onNavigateSchoolPapers: () => void;
+  onNavigateClaiming: () => void;
   onOpenCsvImport: () => void;
   onOpenPortraitUpload: (student: StudentWithRecordsDTO, record: AcademicRecordDTO) => void;
   onOpenProgressionDrawer: (student: StudentWithRecordsDTO) => void;
@@ -69,12 +73,14 @@ export function DashboardView({
   yearbooks,
   schoolPapers,
   auditLogs,
+  claimingLogs,
   selectedSchoolYear,
   availableSchoolYears,
   onChangeSchoolYear,
   onNavigateDirectory,
   onNavigateYearbooks,
   onNavigateSchoolPapers,
+  onNavigateClaiming,
   onOpenPortraitUpload,
   onExportMissingQueueCsv,
 }: DashboardViewProps) {
@@ -385,6 +391,16 @@ export function DashboardView({
           </div>
         </div>
         </div>
+      </ScrollReveal>
+
+      {/* Row 2.5: Yearbook & School Papers Claiming Overview & Recent Records Panel */}
+      <ScrollReveal delay={0.04}>
+        <DashboardClaimingPanel
+          students={students}
+          claimingLogs={claimingLogs}
+          availableSchoolYears={availableSchoolYears}
+          onNavigateClaiming={onNavigateClaiming}
+        />
       </ScrollReveal>
 
       {/* Row 3: 5/7 Split (Missing Portrait Queue | Recent Activity Table) */}

@@ -1490,6 +1490,62 @@ export function App() {
     };
   }, [auth.isConnected]);
 
+  // Real-time sync for Yearbook & School Papers Claiming transactions
+  useEffect(() => {
+    if (!auth.isConnected || !supabaseClient) return;
+    const channel = supabaseClient
+      .channel('claiming-logs-live')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'claiming_logs' },
+        (payload) => {
+          const incoming = payload.new as ClaimingLogDTO;
+          if (!incoming || !incoming.id) return;
+
+          setClaimingLogs((prev) =>
+            prev.some((existing) => existing.id === incoming.id) ? prev : [incoming, ...prev]
+          );
+
+          const claimsYearbook = incoming.item_type === 'yearbook' || incoming.item_type === 'both';
+          const claimsPapers =
+            incoming.item_type === 'school_papers' || incoming.item_type === 'both';
+
+          setArchive((prev) => ({
+            ...prev,
+            students: prev.students.map((st) =>
+              st.id === incoming.student_id
+                ? {
+                    ...st,
+                    yearbook_claimed: claimsYearbook ? true : st.yearbook_claimed,
+                    school_papers_claimed: claimsPapers ? true : st.school_papers_claimed,
+                    records: st.records.map((rec) =>
+                      rec.id === incoming.record_id
+                        ? {
+                            ...rec,
+                            yearbook_claimed: claimsYearbook ? true : rec.yearbook_claimed,
+                            yearbook_claimed_at: claimsYearbook
+                              ? incoming.claimed_at
+                              : rec.yearbook_claimed_at,
+                            school_papers_claimed: claimsPapers ? true : rec.school_papers_claimed,
+                            school_papers_claimed_at: claimsPapers
+                              ? incoming.claimed_at
+                              : rec.school_papers_claimed_at,
+                          }
+                        : rec
+                    ),
+                  }
+                : st
+            ),
+          }));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabaseClient?.removeChannel(channel);
+    };
+  }, [auth.isConnected]);
+
   const handleApproveClaim = async (payload: CreateClaimPayload) => {
     const claimsYearbook = payload.item_type === 'yearbook' || payload.item_type === 'both';
     const claimsPapers = payload.item_type === 'school_papers' || payload.item_type === 'both';
@@ -1697,12 +1753,14 @@ export function App() {
                     yearbooks={archive.yearbooks}
                     schoolPapers={archive.schoolPapers}
                     auditLogs={archive.auditLogs}
+                    claimingLogs={claimingLogs}
                     selectedSchoolYear={dashboardSyFilter}
                     availableSchoolYears={availableSchoolYears}
                     onChangeSchoolYear={handleChangeDashboardSy}
                     onNavigateDirectory={handleNavigateDirectory}
                     onNavigateYearbooks={() => handleSelectModule('yearbooks')}
                     onNavigateSchoolPapers={() => handleSelectModule('school-papers')}
+                    onNavigateClaiming={() => handleSelectModule('claiming')}
                     onOpenCsvImport={() => setCsvModalOpen(true)}
                     onOpenPortraitUpload={(student, record) =>
                       setPortraitTarget({ student, record })
