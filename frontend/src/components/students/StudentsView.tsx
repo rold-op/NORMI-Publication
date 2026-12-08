@@ -210,16 +210,21 @@ export function StudentsView({
     if (totalPages <= 7) {
       return Array.from({ length: totalPages }, (_, i) => i + 1);
     }
-    const pages: Array<number | 'ellipsis'> = [1];
-    if (safePage > 3) pages.push('ellipsis');
-    const start = Math.max(2, safePage - 1);
-    const end = Math.min(totalPages - 1, safePage + 1);
-    for (let p = start; p <= end; p += 1) {
-      pages.push(p);
+    if (safePage <= 4) {
+      return [1, 2, 3, 4, 5, 'ellipsis', totalPages];
     }
-    if (safePage < totalPages - 2) pages.push('ellipsis');
-    pages.push(totalPages);
-    return pages;
+    if (safePage >= totalPages - 3) {
+      return [
+        1,
+        'ellipsis',
+        totalPages - 4,
+        totalPages - 3,
+        totalPages - 2,
+        totalPages - 1,
+        totalPages,
+      ];
+    }
+    return [1, 'ellipsis', safePage - 1, safePage, safePage + 1, 'ellipsis', totalPages];
   };
 
   return (
@@ -562,7 +567,7 @@ export function StudentsView({
             {filteredRows.length.toLocaleString()}
           </span>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <UiButton
               variant="secondary"
               size="sm"
@@ -575,7 +580,10 @@ export function StudentsView({
 
             {getVisiblePageNumbers().map((item, idx) =>
               item === 'ellipsis' ? (
-                <span key={`e-${idx}`} className="px-1.5 text-ink-secondary">
+                <span
+                  key={`e-${idx}`}
+                  className="inline-flex h-8 w-8 items-center justify-center text-ink-secondary select-none"
+                >
                   …
                 </span>
               ) : (
@@ -583,7 +591,7 @@ export function StudentsView({
                   key={item}
                   type="button"
                   onClick={() => goToPage(item)}
-                  className={`tabular-nums inline-flex h-8 min-w-[32px] items-center justify-center rounded-[10px] px-2 text-[12.5px] font-semibold transition-colors ${
+                  className={`tabular-nums inline-flex h-8 w-9 items-center justify-center rounded-[12px] text-[12.5px] font-semibold transition-colors ${
                     item === safePage
                       ? 'bg-brand text-white'
                       : 'bg-[#EDF4EF] text-ink-primary hover:bg-[#DFECE3]'
