@@ -76,7 +76,7 @@ function ShimmerBlock({ className = '' }: { className?: string }) {
 }
 
 export function ModuleSkeleton({ module }: { module: ActiveModule }) {
-  if (module === 'directory') {
+  if (module === 'directory' || module === 'claiming') {
     return (
       <div className="space-y-5" aria-label="Loading student directory" role="status">
         {/* Page Header Skeleton */}

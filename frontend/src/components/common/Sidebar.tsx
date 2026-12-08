@@ -1,5 +1,6 @@
 import {
   BookStack,
+  CheckCircle,
   Download,
   GraduationCap,
   Group,
@@ -14,6 +15,7 @@ export type ActiveModule =
   | 'dashboard'
   | 'directory'
   | 'alumni-archive'
+  | 'claiming'
   | 'yearbooks'
   | 'school-papers'
   | 'editorial-board';
@@ -24,6 +26,7 @@ interface SidebarProps {
   counts: {
     students: number;
     alumniArchive?: number;
+    claimingLogs?: number;
     yearbooks: number;
     schoolPapers: number;
     boardMembers: number;
@@ -57,6 +60,7 @@ const NAV_GROUPS: Array<{
   {
     heading: 'PUBLICATIONS',
     items: [
+      { id: 'claiming', label: 'Claiming / Release', icon: CheckCircle },
       { id: 'yearbooks', label: 'Yearbooks', icon: BookStack },
       { id: 'school-papers', label: 'School Papers', icon: JournalPage },
     ],
@@ -79,6 +83,7 @@ export function Sidebar({
   const getCountBadge = (id: ActiveModule): number | null => {
     if (id === 'directory') return counts.students;
     if (id === 'alumni-archive') return counts.alumniArchive ?? 0;
+    if (id === 'claiming') return counts.claimingLogs ?? 0;
     if (id === 'yearbooks') return counts.yearbooks;
     if (id === 'school-papers') return counts.schoolPapers;
     if (id === 'editorial-board') return counts.boardMembers;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { motion, useMotionValueEvent, useScroll } from 'framer-motion';
 import {
   BookStack,
+  CheckCircle,
   Download,
   GraduationCap,
   Group,
@@ -31,6 +32,7 @@ interface AppShellProps {
   counts: {
     students: number;
     alumniArchive?: number;
+    claimingLogs?: number;
     yearbooks: number;
     schoolPapers: number;
     boardMembers: number;
@@ -74,6 +76,7 @@ const NAV_GROUPS: Array<{
   {
     heading: 'WORKSPACE',
     items: [
+      { id: 'claiming', label: 'Claiming / Release', icon: CheckCircle },
       { id: 'yearbooks', label: 'Yearbooks', icon: BookStack },
       { id: 'school-papers', label: 'School Papers', icon: JournalPage },
     ],
@@ -132,6 +135,7 @@ export function AppShell({
   const getCountBadge = (id: ActiveModule): number | null => {
     if (id === 'directory') return counts.students;
     if (id === 'alumni-archive') return counts.alumniArchive ?? 0;
+    if (id === 'claiming') return counts.claimingLogs ?? 0;
     if (id === 'yearbooks') return counts.yearbooks;
     if (id === 'school-papers') return counts.schoolPapers;
     if (id === 'editorial-board') return counts.boardMembers;

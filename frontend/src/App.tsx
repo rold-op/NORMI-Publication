@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'framer-motion';
+import type { ClaimingLogDTO, CreateClaimPayload } from '@api/contracts/claiming.contract';
 import type {
   CreateBoardMemberPayload,
   EditorialAuditLogDTO,
@@ -21,6 +22,7 @@ import type { CreateYearbookPayload, YearbookDTO } from '@api/contracts/yearbook
 import { AlumniArchiveView } from './components/alumni/AlumniArchiveView';
 import { AuthPage } from './components/auth/AuthPage';
 import { LoginSuccessBurst } from './components/auth/LoginSuccessBurst';
+import { ClaimingView } from './components/claiming/ClaimingView';
 import { AppShell } from './components/common/AppShell';
 import { ModuleSkeleton, SystemLoadingScreen } from './components/common/LoadingStates';
 import type { ActiveModule } from './components/common/Sidebar';
@@ -51,9 +53,12 @@ import type { CompressedPortraitOutput } from './hooks/useJpegCompressor';
 import { useSupabaseAuth } from './hooks/useSupabaseAuth';
 import {
   addAcademicLevelInDb,
+  bindStudentRfidInDb,
   commitCsvRowsInDb,
+  createClaimInDb,
   createStudentInDb,
   deleteBoardMemberInDb,
+  fetchClaimingLogsInDb,
   fetchFullArchive,
   saveBoardMemberInDb,
   saveSchoolPaperInDb,
@@ -171,6 +176,7 @@ export function App() {
   const [csvExportModalOpen, setCsvExportModalOpen] = useState(false);
   const [isSyncingArchive, setIsSyncingArchive] = useState(false);
   const [loginSuccessBurstOpen, setLoginSuccessBurstOpen] = useState(false);
+  const [claimingLogs, setClaimingLogs] = useState<ClaimingLogDTO[]>([]);
 
   const auth = useSupabaseAuth(archive.boardMembers);
   const actorName = auth.userFullName ?? auth.activeMember?.full_name ?? auth.userEmail ?? 'Prof. Elena G. Valmores';
@@ -1469,6 +1475,126 @@ export function App() {
     [archive.students]
   );
 
+  useEffect(() => {
+    if (!auth.isConnected) return;
+    let cancelled = false;
+    void fetchClaimingLogsInDb()
+      .then((logs) => {
+        if (!cancelled) setClaimingLogs(logs);
+      })
+      .catch(() => {
+        // Non-blocking: claiming logs table can load empty if offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.isConnected]);
+
+  const handleApproveClaim = async (payload: CreateClaimPayload) => {
+    const claimsYearbook = payload.item_type === 'yearbook' || payload.item_type === 'both';
+    const claimsPapers = payload.item_type === 'school_papers' || payload.item_type === 'both';
+    const nowIso = new Date().toISOString();
+
+    if (auth.isConnected) {
+      const savedLog = await createClaimInDb(payload);
+      setClaimingLogs((prev) => [savedLog, ...prev]);
+      setArchive((prev) => ({
+        ...prev,
+        students: prev.students.map((st) =>
+          st.id === payload.student_id
+            ? {
+                ...st,
+                yearbook_claimed: claimsYearbook ? true : st.yearbook_claimed,
+                school_papers_claimed: claimsPapers ? true : st.school_papers_claimed,
+                records: st.records.map((rec) =>
+                  rec.id === payload.record_id
+                    ? {
+                        ...rec,
+                        yearbook_claimed: claimsYearbook ? true : rec.yearbook_claimed,
+                        yearbook_claimed_at: claimsYearbook
+                          ? savedLog.claimed_at
+                          : rec.yearbook_claimed_at,
+                        school_papers_claimed: claimsPapers ? true : rec.school_papers_claimed,
+                        school_papers_claimed_at: claimsPapers
+                          ? savedLog.claimed_at
+                          : rec.school_papers_claimed_at,
+                      }
+                    : rec
+                ),
+              }
+            : st
+        ),
+      }));
+      addToast(
+        'Claim Approved & Logged',
+        `Recorded release for ${payload.student_full_name}.`,
+        'success'
+      );
+      return;
+    }
+
+    const localLog: ClaimingLogDTO = {
+      id: makeId('clm'),
+      student_id: payload.student_id,
+      record_id: payload.record_id ?? null,
+      institutional_student_id: payload.institutional_student_id,
+      student_full_name: payload.student_full_name,
+      department: payload.department,
+      course_or_strand: payload.course_or_strand ?? null,
+      school_year: payload.school_year ?? null,
+      item_type: payload.item_type,
+      verification_method: payload.verification_method,
+      approved_by_staff_id: payload.approved_by_staff_id ?? null,
+      approved_by_name: payload.approved_by_name,
+      remarks: payload.remarks ?? null,
+      claimed_at: nowIso,
+    };
+    setClaimingLogs((prev) => [localLog, ...prev]);
+    setArchive((prev) => ({
+      ...prev,
+      students: prev.students.map((st) =>
+        st.id === payload.student_id
+          ? {
+              ...st,
+              yearbook_claimed: claimsYearbook ? true : st.yearbook_claimed,
+              school_papers_claimed: claimsPapers ? true : st.school_papers_claimed,
+              records: st.records.map((rec) =>
+                rec.id === payload.record_id
+                  ? {
+                      ...rec,
+                      yearbook_claimed: claimsYearbook ? true : rec.yearbook_claimed,
+                      yearbook_claimed_at: claimsYearbook ? nowIso : rec.yearbook_claimed_at,
+                      school_papers_claimed: claimsPapers ? true : rec.school_papers_claimed,
+                      school_papers_claimed_at: claimsPapers
+                        ? nowIso
+                        : rec.school_papers_claimed_at,
+                    }
+                  : rec
+              ),
+            }
+          : st
+      ),
+    }));
+    addToast(
+      'Claim Approved & Logged',
+      `Recorded release for ${payload.student_full_name}.`,
+      'success'
+    );
+  };
+
+  const handleBindStudentRfid = async (studentId: string, rfidUid: string) => {
+    if (auth.isConnected) {
+      await bindStudentRfidInDb(studentId, rfidUid);
+    }
+    setArchive((prev) => ({
+      ...prev,
+      students: prev.students.map((st) =>
+        st.id === studentId ? { ...st, rfid_uid: rfidUid } : st
+      ),
+    }));
+    addToast('RFID Linked', `Linked RFID card ${rfidUid} to student profile.`, 'success');
+  };
+
   if (!auth.isAuthReady) {
     return (
       <MotionConfig reducedMotion="user">
@@ -1515,6 +1641,7 @@ export function App() {
           counts={{
             students: archive.students.length,
             alumniArchive: verifiedAlumniCount,
+            claimingLogs: claimingLogs.length,
             yearbooks: archive.yearbooks.length,
             schoolPapers: archive.schoolPapers.length,
             boardMembers: archive.boardMembers.length,
@@ -1610,6 +1737,19 @@ export function App() {
                   <AlumniArchiveView
                     students={archive.students}
                     onExportToast={(msg) => addToast('Alumni Archive Export', msg, 'success')}
+                  />
+                )}
+
+                {activeModule === 'claiming' && (
+                  <ClaimingView
+                    students={archive.students}
+                    claimingLogs={claimingLogs}
+                    actorName={actorName}
+                    actorStaffId={auth.activeMember?.id ?? null}
+                    onApproveClaim={handleApproveClaim}
+                    onBindRfid={handleBindStudentRfid}
+                    onInfoToast={(title, msg) => addToast(title, msg, 'success')}
+                    onErrorToast={(title, msg) => addToast(title, msg, 'error')}
                   />
                 )}
 

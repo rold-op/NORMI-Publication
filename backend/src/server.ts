@@ -1,6 +1,7 @@
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { env, isSupabaseConfigured } from './config/env';
+import { claimingRouter } from './routes/claiming.routes';
 import { editorialBoardRouter } from './routes/editorialBoard.routes';
 import { portraitsRouter } from './routes/portraits.routes';
 import { schoolPapersRouter } from './routes/schoolPapers.routes';
@@ -27,6 +28,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
 });
 
 app.use('/api/students', studentsRouter);
+app.use('/api/claiming', claimingRouter);
 app.use('/api/portraits', portraitsRouter);
 app.use('/api/yearbooks', yearbooksRouter);
 app.use('/api/school-papers', schoolPapersRouter);

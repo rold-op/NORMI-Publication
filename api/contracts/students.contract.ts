@@ -434,6 +434,9 @@ export interface StudentDTO {
   gender?: string | null;
   address: string;
   phone_number: string | null;
+  rfid_uid?: string | null;
+  yearbook_claimed?: boolean;
+  school_papers_claimed?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -451,6 +454,10 @@ export interface AcademicRecordDTO {
   photo_size_kb: number | null;
   is_verified?: boolean;
   verified_at?: string | null;
+  yearbook_claimed?: boolean;
+  yearbook_claimed_at?: string | null;
+  school_papers_claimed?: boolean;
+  school_papers_claimed_at?: string | null;
   created_at: string;
   updated_at: string;
 }

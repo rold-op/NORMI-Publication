@@ -1,3 +1,4 @@
+import type { ClaimingLogDTO, CreateClaimPayload } from '@api/contracts/claiming.contract';
 import type {
   CreateBoardMemberPayload,
   EditorialAuditLogDTO,
@@ -733,5 +734,134 @@ export async function deleteBoardMemberInDb(
       'RBAC',
       actorName
     );
+  }
+}
+
+export async function fetchClaimingLogsInDb(): Promise<ClaimingLogDTO[]> {
+  try {
+    const res = await apiFetch<{ logs: ClaimingLogDTO[] }>('/api/claiming');
+    return res.logs ?? [];
+  } catch (err) {
+    if (!isNetworkFailure(err) || !supabaseClient) throw err;
+    const { data, error } = await supabaseClient
+      .from('claiming_logs')
+      .select('*')
+      .order('claimed_at', { ascending: false })
+      .limit(1000);
+    if (error) throw new Error(error.message);
+    return (data ?? []) as ClaimingLogDTO[];
+  }
+}
+
+export async function createClaimInDb(payload: CreateClaimPayload): Promise<ClaimingLogDTO> {
+  try {
+    const res = await apiFetch<{ claimLog: ClaimingLogDTO }>('/api/claiming', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.claimLog;
+  } catch (err) {
+    if (!isNetworkFailure(err) || !supabaseClient) throw err;
+
+    const nowIso = new Date().toISOString();
+    const claimsYearbook = payload.item_type === 'yearbook' || payload.item_type === 'both';
+    const claimsPapers = payload.item_type === 'school_papers' || payload.item_type === 'both';
+
+    if (payload.record_id) {
+      const { data: rec, error: recFetchErr } = await supabaseClient
+        .from('student_academic_records')
+        .select('id, yearbook_claimed, school_papers_claimed')
+        .eq('id', payload.record_id)
+        .eq('student_id', payload.student_id)
+        .single();
+
+      if (recFetchErr || !rec) throw new Error(recFetchErr?.message ?? 'Student record not found');
+      if (claimsYearbook && rec.yearbook_claimed) {
+        throw new Error('Yearbook has already been claimed for this student record.');
+      }
+      if (claimsPapers && rec.school_papers_claimed) {
+        throw new Error('School Papers have already been claimed for this student record.');
+      }
+
+      const recUpdate: Record<string, unknown> = {};
+      if (claimsYearbook) {
+        recUpdate.yearbook_claimed = true;
+        recUpdate.yearbook_claimed_at = nowIso;
+      }
+      if (claimsPapers) {
+        recUpdate.school_papers_claimed = true;
+        recUpdate.school_papers_claimed_at = nowIso;
+      }
+
+      const { error: recUpdateErr } = await supabaseClient
+        .from('student_academic_records')
+        .update(recUpdate)
+        .eq('id', payload.record_id)
+        .eq('student_id', payload.student_id);
+
+      if (recUpdateErr) throw new Error(recUpdateErr.message);
+    }
+
+    const studentUpdate: Record<string, unknown> = {};
+    if (claimsYearbook) studentUpdate.yearbook_claimed = true;
+    if (claimsPapers) studentUpdate.school_papers_claimed = true;
+    if (Object.keys(studentUpdate).length > 0) {
+      await supabaseClient.from('students').update(studentUpdate).eq('id', payload.student_id);
+    }
+
+    const { data: claimLog, error: logErr } = await supabaseClient
+      .from('claiming_logs')
+      .insert({
+        student_id: payload.student_id,
+        record_id: payload.record_id ?? null,
+        institutional_student_id: payload.institutional_student_id,
+        student_full_name: payload.student_full_name,
+        department: payload.department,
+        course_or_strand: payload.course_or_strand ?? null,
+        school_year: payload.school_year ?? null,
+        item_type: payload.item_type,
+        verification_method: payload.verification_method,
+        approved_by_staff_id: payload.approved_by_staff_id ?? null,
+        approved_by_name: payload.approved_by_name,
+        remarks: payload.remarks || null,
+        claimed_at: nowIso,
+      })
+      .select('*')
+      .single();
+
+    if (logErr || !claimLog) throw new Error(logErr?.message ?? 'Unable to record claim log');
+
+    const itemLabel =
+      payload.item_type === 'both'
+        ? 'Yearbook & School Papers'
+        : payload.item_type === 'yearbook'
+          ? 'Yearbook'
+          : 'School Papers';
+
+    await insertClientAuditLog(
+      `Released ${itemLabel} to ${payload.student_full_name} (${payload.institutional_student_id}) via ${
+        payload.verification_method === 'rfid_tap' ? 'RFID Tap' : 'Manual Search'
+      }.`,
+      payload.item_type === 'school_papers' ? 'School Paper' : 'Yearbook',
+      payload.approved_by_name
+    );
+
+    return claimLog as ClaimingLogDTO;
+  }
+}
+
+export async function bindStudentRfidInDb(studentId: string, rfidUid: string): Promise<void> {
+  try {
+    await apiFetch(`/api/claiming/rfid/${studentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ rfid_uid: rfidUid.trim() }),
+    });
+  } catch (err) {
+    if (!isNetworkFailure(err) || !supabaseClient) throw err;
+    const { error } = await supabaseClient
+      .from('students')
+      .update({ rfid_uid: rfidUid.trim() })
+      .eq('id', studentId);
+    if (error) throw new Error(error.message);
   }
 }
