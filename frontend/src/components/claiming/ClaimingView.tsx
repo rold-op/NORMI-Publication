@@ -73,6 +73,7 @@ export function ClaimingView({
   const [manualQuery, setManualQuery] = useState('');
   const [manualDropdownOpen, setManualDropdownOpen] = useState(false);
   const [lastScannedUid, setLastScannedUid] = useState<string | null>(null);
+  const [isRfidArmed, setIsRfidArmed] = useState(true);
   const [approvalTarget, setApprovalTarget] = useState<ClaimApprovalTarget | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
 
@@ -130,7 +131,28 @@ export function ClaimingView({
     [students, onErrorToast]
   );
 
-  // Global USB/HID Keyboard-Wedge RFID Reader Listener
+  // Track whether RFID listener is actively armed (only inside Claiming & Release when no input/modal is active)
+  useEffect(() => {
+    const syncArmedState = () => {
+      const activeTag = (document.activeElement?.tagName ?? '').toLowerCase();
+      const isTextFocused =
+        activeTag === 'input' ||
+        activeTag === 'textarea' ||
+        activeTag === 'select' ||
+        (document.activeElement as HTMLElement | null)?.isContentEditable === true;
+      setIsRfidArmed(!approvalTarget && !exportModalOpen && !isTextFocused);
+    };
+
+    syncArmedState();
+    document.addEventListener('focusin', syncArmedState);
+    document.addEventListener('focusout', syncArmedState);
+    return () => {
+      document.removeEventListener('focusin', syncArmedState);
+      document.removeEventListener('focusout', syncArmedState);
+    };
+  }, [approvalTarget, exportModalOpen]);
+
+  // Global USB/HID Keyboard-Wedge RFID Reader Listener (mounted ONLY while inside Claiming & Release)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (approvalTarget || exportModalOpen) return;
@@ -168,7 +190,10 @@ export function ClaimingView({
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      rfidBufferRef.current = '';
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+    };
   }, [approvalTarget, exportModalOpen, handleRfidScan]);
 
   // Close manual search dropdown on outside click
@@ -334,27 +359,53 @@ export function ClaimingView({
       {/* Claiming Input Bar: Auto-Focused RFID Listener + Manual Fallback Search */}
       <div className="card-archival p-4 overflow-visible">
         <div className="grid grid-cols-1 items-center gap-3 lg:grid-cols-12">
-          {/* RFID Reader Status Pill */}
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-[#EDF4EF] px-4 py-2.5 lg:col-span-5">
+          {/* RFID Reader Status Pill (active ONLY inside Claiming & Release) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+              }
+              setManualDropdownOpen(false);
+              setIsRfidArmed(true);
+            }}
+            className="flex items-center justify-between gap-3 rounded-xl bg-[#EDF4EF] px-4 py-2.5 text-left transition-colors hover:bg-[#E2EFE6] lg:col-span-5"
+          >
             <div className="flex items-center gap-3 min-w-0">
-              <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand text-white">
+              <span
+                className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white transition-colors ${
+                  isRfidArmed ? 'bg-brand' : 'bg-ink-secondary/60'
+                }`}
+              >
                 <Wifi className="h-4 w-4" />
-                <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-[#22C55E]" />
-                <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#16A34A]" />
+                {isRfidArmed && (
+                  <>
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-[#22C55E]" />
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#16A34A]" />
+                  </>
+                )}
               </span>
               <div className="min-w-0">
-                <p className="text-[13px] font-bold text-ink-primary">Ready to Scan RFID...</p>
+                <p className="text-[13px] font-bold text-ink-primary">
+                  {isRfidArmed ? 'Ready to Scan RFID...' : 'RFID Paused (Click to Resume)'}
+                </p>
                 <p className="truncate text-[11.5px] text-ink-secondary">
-                  {lastScannedUid
-                    ? `Last scan: ${lastScannedUid}`
-                    : 'Tap student RFID card on USB reader anytime'}
+                  {isRfidArmed
+                    ? lastScannedUid
+                      ? `Last scan: ${lastScannedUid}`
+                      : 'Active only in Claiming & Release'
+                    : 'Paused while typing in a search box'}
                 </p>
               </div>
             </div>
-            <span className="shrink-0 rounded-full bg-[#FFFFFF] px-2.5 py-1 text-[10.5px] font-semibold text-brand">
-              HID Active
+            <span
+              className={`shrink-0 rounded-full bg-[#FFFFFF] px-2.5 py-1 text-[10.5px] font-semibold ${
+                isRfidArmed ? 'text-brand' : 'text-ink-secondary'
+              }`}
+            >
+              {isRfidArmed ? 'HID Active' : 'Paused'}
             </span>
-          </div>
+          </button>
 
           {/* Fallback Manual Name / Student ID Search */}
           <div ref={manualBoxRef} className="relative lg:col-span-7">
