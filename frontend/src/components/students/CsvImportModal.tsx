@@ -22,6 +22,40 @@ interface CsvImportModalProps {
 const TEMPLATE_CSV =
   'First Name,Middle Initial,Last Name,Address,Phone Number,Department,Course/Strand,Year Level,Student ID,School Year Graduated\n';
 
+const PREVIEW_DISPLAY_LIMIT = 100;
+
+function normalizeCsvDepartment(raw: string): Department | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase();
+
+  if (lower === 'kinder' || lower.includes('kindergarten') || lower.includes('preschool') || lower.includes('pre-school')) {
+    return 'Kinder';
+  }
+  if (lower === 'elementary' || lower.startsWith('elementary') || lower === 'elem' || lower.includes('grade school')) {
+    return 'Elementary';
+  }
+  if (lower === 'junior high' || lower.includes('junior high') || lower === 'jhs') {
+    return 'Junior High';
+  }
+  if (lower === 'senior high' || lower.includes('senior high') || lower === 'shs') {
+    return 'Senior High';
+  }
+  if (
+    lower === 'masteral' ||
+    lower.includes('master') ||
+    lower.includes('graduate school') ||
+    lower.includes('graduate studies') ||
+    lower.includes('postgrad')
+  ) {
+    return 'Masteral';
+  }
+  if (lower === 'college' || lower.startsWith('college') || lower.includes('undergraduate') || lower.includes('tertiary')) {
+    return 'College';
+  }
+  return DEPARTMENT_ORDER.includes(cleaned as Department) ? (cleaned as Department) : null;
+}
+
 export function CsvImportModal({
   open,
   existingStudents,
@@ -99,24 +133,37 @@ export function CsvImportModal({
       return;
     }
 
-    const mapped: CsvImportRowInput[] = result.data.map((r) => ({
-      first_name: (r['First Name'] ?? r['first_name'] ?? '').trim(),
-      middle_initial: (r['Middle Initial'] ?? r['middle_initial'] ?? '').trim(),
-      last_name: (r['Last Name'] ?? r['last_name'] ?? '').trim(),
-      address: (r['Address'] ?? r['address'] ?? '').trim(),
-      phone_number: (r['Phone Number'] ?? r['phone_number'] ?? '').trim(),
-      department: (r['Department'] ?? r['department'] ?? '').trim() as Department,
-      course_or_strand: (r['Course/Strand'] ?? r['course_or_strand'] ?? '').trim(),
-      year_level: (r['Year Level'] ?? r['year_level'] ?? '').trim(),
-      department_student_id: (
-        r['Student ID'] ??
-        r['student_id'] ??
-        r['Department Student ID'] ??
-        r['department_student_id'] ??
-        ''
-      ).trim(),
-      school_year_graduated: (r['School Year Graduated'] ?? r['school_year_graduated'] ?? '').trim(),
-    }));
+    const mapped: CsvImportRowInput[] = result.data.map((r) => {
+      const rawDepartment = (r['Department'] ?? r['department'] ?? '').trim();
+      const normalizedDepartment = normalizeCsvDepartment(rawDepartment);
+      const rawCourse = (r['Course/Strand'] ?? r['course_or_strand'] ?? '').trim();
+
+      return {
+        first_name: (r['First Name'] ?? r['first_name'] ?? '').trim(),
+        middle_initial: (r['Middle Initial'] ?? r['middle_initial'] ?? '').trim(),
+        last_name: (r['Last Name'] ?? r['last_name'] ?? '').trim(),
+        address: (r['Address'] ?? r['address'] ?? '').trim(),
+        phone_number: (r['Phone Number'] ?? r['phone_number'] ?? '').trim(),
+        department: (normalizedDepartment ?? rawDepartment) as Department,
+        course_or_strand:
+          rawCourse ||
+          (normalizedDepartment === 'College' &&
+          rawDepartment.toLowerCase().startsWith('college of ')
+            ? rawDepartment
+            : ''),
+        year_level: (r['Year Level'] ?? r['year_level'] ?? '').trim(),
+        department_student_id: (
+          r['Student ID'] ??
+          r['student_id'] ??
+          r['Department Student ID'] ??
+          r['department_student_id'] ??
+          ''
+        )
+          .replace(/[\s-]+/g, '')
+          .trim(),
+        school_year_graduated: (r['School Year Graduated'] ?? r['school_year_graduated'] ?? '').trim(),
+      };
+    });
 
     setFileName(sourceLabel);
     setPreviewRows(classifyRows(mapped));
@@ -340,7 +387,7 @@ export function CsvImportModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {previewRows.map((row) => (
+                    {previewRows.slice(0, PREVIEW_DISPLAY_LIMIT).map((row) => (
                       <tr key={row.rowIndex}>
                         <td className="tabular-nums px-3 py-2 text-ink-secondary">{row.rowIndex}</td>
                         <td className="px-3 py-2 font-medium text-ink-primary">
@@ -372,6 +419,13 @@ export function CsvImportModal({
                   </tbody>
                 </table>
               </div>
+              {previewRows.length > PREVIEW_DISPLAY_LIMIT && (
+                <p className="text-center text-[12px] text-ink-secondary">
+                  Showing first {PREVIEW_DISPLAY_LIMIT} of {previewRows.length.toLocaleString()}{' '}
+                  parsed rows. Clicking <strong>Commit Import</strong> will import all{' '}
+                  {validRows.length.toLocaleString()} valid rows.
+                </p>
+              )}
             </div>
           )}
         </div>

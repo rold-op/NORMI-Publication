@@ -325,41 +325,81 @@ export async function commitCsvRowsInDb(
     let newProfilesCount = 0;
     let skippedCount = 0;
 
+    const BATCH_SIZE = 250;
+    const rowsToCreate: CsvPreviewRow[] = [];
+    const recordsToInsert: Array<{
+      student_id: string;
+      department: string;
+      department_student_id: string;
+      course_or_strand: string | null;
+      section: string | null;
+      year_level: string;
+      school_year_graduated: string | null;
+    }> = [];
+
     for (const row of validRows) {
-      let studentId = row.matchedStudentId;
-      if (studentId) {
+      if (row.matchedStudentId) {
         linkedAlumniCount += 1;
+        recordsToInsert.push({
+          student_id: row.matchedStudentId,
+          department: row.department,
+          department_student_id: row.department_student_id.trim(),
+          course_or_strand: row.course_or_strand?.trim() || null,
+          section: row.section?.trim() || null,
+          year_level: row.year_level.trim(),
+          school_year_graduated: row.school_year_graduated?.trim() || null,
+        });
       } else {
-        const { data: st, error: stErr } = await supabaseClient
-          .from('students')
-          .insert({
-            first_name: row.first_name.trim(),
-            middle_initial: row.middle_initial || null,
-            last_name: row.last_name.trim(),
-            gender: row.gender === 'Male' || row.gender === 'Female' ? row.gender : null,
-            address: row.address.trim() || 'Cabadbaran City, Agusan del Norte',
-            phone_number: row.phone_number || null,
-          })
-          .select('id')
-          .single();
-        if (stErr || !st) {
-          skippedCount += 1;
-          continue;
-        }
-        studentId = st.id as string;
-        newProfilesCount += 1;
+        rowsToCreate.push(row);
+      }
+    }
+
+    for (let i = 0; i < rowsToCreate.length; i += BATCH_SIZE) {
+      const chunk = rowsToCreate.slice(i, i + BATCH_SIZE);
+      const studentPayload = chunk.map((row) => ({
+        first_name: row.first_name.trim(),
+        middle_initial: row.middle_initial || null,
+        last_name: row.last_name.trim(),
+        gender: row.gender === 'Male' || row.gender === 'Female' ? row.gender : null,
+        address: row.address.trim() || 'Cabadbaran City, Agusan del Norte',
+        phone_number: row.phone_number || null,
+      }));
+
+      const { data: insertedStudents, error: stErr } = await supabaseClient
+        .from('students')
+        .insert(studentPayload)
+        .select('id');
+
+      if (stErr || !insertedStudents) {
+        skippedCount += chunk.length;
+        continue;
       }
 
-      const { error: recErr } = await supabaseClient.from('student_academic_records').insert({
-        student_id: studentId,
-        department: row.department,
-        department_student_id: row.department_student_id.trim(),
-        course_or_strand: row.course_or_strand?.trim() || null,
-        section: row.section?.trim() || null,
-        year_level: row.year_level.trim(),
-        school_year_graduated: row.school_year_graduated?.trim() || null,
-      });
-      if (recErr) skippedCount += 1;
+      newProfilesCount += insertedStudents.length;
+      for (let j = 0; j < insertedStudents.length; j += 1) {
+        const row = chunk[j];
+        const stId = insertedStudents[j]?.id as string | undefined;
+        if (!row || !stId) continue;
+        recordsToInsert.push({
+          student_id: stId,
+          department: row.department,
+          department_student_id: row.department_student_id.trim(),
+          course_or_strand: row.course_or_strand?.trim() || null,
+          section: row.section?.trim() || null,
+          year_level: row.year_level.trim(),
+          school_year_graduated: row.school_year_graduated?.trim() || null,
+        });
+      }
+    }
+
+    for (let i = 0; i < recordsToInsert.length; i += BATCH_SIZE) {
+      const chunk = recordsToInsert.slice(i, i + BATCH_SIZE);
+      const { error: recErr } = await supabaseClient
+        .from('student_academic_records')
+        .insert(chunk);
+      if (recErr) {
+        skippedCount += chunk.length;
+      }
     }
 
     await insertClientAuditLog(
@@ -368,11 +408,21 @@ export async function commitCsvRowsInDb(
       actorName
     );
 
-    const { data: allStudents } = await supabaseClient
-      .from('students')
-      .select('*, records:student_academic_records(*)')
-      .order('last_name', { ascending: true });
-    const hydrated = await hydrateClientPortraitUrls((allStudents ?? []) as StudentWithRecordsDTO[]);
+    const allStudents: StudentWithRecordsDTO[] = [];
+    const PAGE_SIZE = 1000;
+    let offset = 0;
+    while (true) {
+      const { data: pageData, error: pageErr } = await supabaseClient
+        .from('students')
+        .select('*, records:student_academic_records(*)')
+        .order('last_name', { ascending: true })
+        .range(offset, offset + PAGE_SIZE - 1);
+      if (pageErr || !pageData || pageData.length === 0) break;
+      allStudents.push(...(pageData as StudentWithRecordsDTO[]));
+      if (pageData.length < PAGE_SIZE) break;
+      offset += PAGE_SIZE;
+    }
+    const hydrated = await hydrateClientPortraitUrls(allStudents);
 
     return {
       linkedAlumniCount,
