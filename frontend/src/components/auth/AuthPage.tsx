@@ -48,6 +48,7 @@ export function AuthPage({
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [signupConfirmPassword, setSignupConfirmPassword] = useState('');
+  const [signupFieldsUnlocked, setSignupFieldsUnlocked] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
@@ -100,6 +101,7 @@ export function AuthPage({
       setSignupEmail('');
       setSignupPassword('');
       setSignupConfirmPassword('');
+      setSignupFieldsUnlocked(false);
       setSuccessMsg(null);
     }
   };
@@ -440,9 +442,12 @@ export function AuthPage({
                   <User className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
                     key="signup-full-name"
-                    name="signup_full_name"
+                    name="reg_full_name"
                     type="text"
                     autoComplete="off"
+                    readOnly={!signupFieldsUnlocked}
+                    onFocus={() => setSignupFieldsUnlocked(true)}
+                    onPointerDown={() => setSignupFieldsUnlocked(true)}
                     value={signupFullName}
                     onChange={(e) => setSignupFullName(e.target.value)}
                     placeholder="Full Name"
@@ -454,9 +459,12 @@ export function AuthPage({
                   <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
                     key="signup-email"
-                    name="signup_email"
+                    name="reg_contact_addr"
                     type="email"
-                    autoComplete="off"
+                    autoComplete="one-time-code"
+                    readOnly={!signupFieldsUnlocked}
+                    onFocus={() => setSignupFieldsUnlocked(true)}
+                    onPointerDown={() => setSignupFieldsUnlocked(true)}
                     value={signupEmail}
                     onChange={(e) => setSignupEmail(e.target.value)}
                     placeholder="Enter Email"
@@ -468,9 +476,12 @@ export function AuthPage({
                   <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
                     key="signup-password"
-                    name="signup_password"
+                    name="reg_secret_key"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
+                    readOnly={!signupFieldsUnlocked}
+                    onFocus={() => setSignupFieldsUnlocked(true)}
+                    onPointerDown={() => setSignupFieldsUnlocked(true)}
                     value={signupPassword}
                     onChange={(e) => setSignupPassword(e.target.value)}
                     placeholder="Password (min. 6 characters)"
@@ -494,9 +505,12 @@ export function AuthPage({
                   <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
                   <input
                     key="signup-confirm-password"
-                    name="signup_confirm_password"
+                    name="reg_secret_confirm"
                     type={showConfirmPassword ? 'text' : 'password'}
                     autoComplete="new-password"
+                    readOnly={!signupFieldsUnlocked}
+                    onFocus={() => setSignupFieldsUnlocked(true)}
+                    onPointerDown={() => setSignupFieldsUnlocked(true)}
                     value={signupConfirmPassword}
                     onChange={(e) => setSignupConfirmPassword(e.target.value)}
                     placeholder="Confirm Password"
