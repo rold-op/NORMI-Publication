@@ -71,8 +71,8 @@ interface AuthPageProps {
     email: string,
     password: string
   ) => Promise<{ hasSession: boolean }>;
-  onVerifySignUpOtp: (email: string, token: string) => Promise<void>;
-  onResendSignUpOtp: (email: string) => Promise<void>;
+  onVerifySignUpOtp?: (email: string, token: string) => Promise<void>;
+  onResendSignUpOtp?: (email: string) => Promise<void>;
   onSendPasswordReset?: (email: string) => Promise<void>;
 }
 
@@ -87,8 +87,6 @@ export function AuthPage({
   initialError = null,
   onSignIn,
   onSignUpWithOtp,
-  onVerifySignUpOtp,
-  onResendSignUpOtp,
   onSendPasswordReset,
 }: AuthPageProps) {
   const initialRemembered = useRef(readRememberedCredentials());
@@ -111,17 +109,10 @@ export function AuthPage({
   const [signupFieldsUnlocked, setSignupFieldsUnlocked] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [verifyModalOpen, setVerifyModalOpen] = useState(false);
-  const [modalError, setModalError] = useState<string | null>(null);
-  const [modalNotice, setModalNotice] = useState<string | null>(null);
-  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
-  const [resendCooldown, setResendCooldown] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [greeting, setGreeting] = useState<string>(() => getTimeOfDayGreeting());
-
-  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -129,27 +120,6 @@ export function AuthPage({
     }, 60_000);
     return () => window.clearInterval(interval);
   }, []);
-
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = window.setTimeout(() => setResendCooldown((prev) => prev - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [resendCooldown]);
-
-  useEffect(() => {
-    if (!verifyModalOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isLoading) {
-        setVerifyModalOpen(false);
-        setView('login');
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [verifyModalOpen, isLoading]);
 
   const switchView = (next: AuthView) => {
     setView(next);
@@ -253,127 +223,20 @@ export function AuthPage({
       if (result.hasSession) {
         return;
       }
-      // Transfer newly registered credentials to Login form and reset Sign Up fields to blank
-      setEmail(signupEmail.trim());
-      setPassword(signupPassword);
+      // Reset Sign Up fields to blank and return to Login with inline confirmation banner
       setSignupFullName('');
       setSignupEmail('');
       setSignupPassword('');
       setSignupConfirmPassword('');
-      setOtpDigits(['', '', '', '', '', '']);
-      setModalError(null);
-      setModalNotice(null);
-      setResendCooldown(60);
-      // Do NOT redirect when data.session is null — keep email & password populated on Login and show confirmation message
+      setSignupFieldsUnlocked(false);
+      // Do NOT redirect when data.session is null — show confirmation message only
       setView('login');
       setSuccessMsg('Check your email and confirm your account before logging in.');
-      setVerifyModalOpen(true);
-      window.setTimeout(() => otpInputRefs.current[0]?.focus(), 100);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to send verification email.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to create account.');
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleOtpChange = (index: number, value: string) => {
-    const digitsOnly = value.replace(/\D/g, '');
-    if (!digitsOnly) {
-      setOtpDigits((prev) => {
-        const next = [...prev];
-        next[index] = '';
-        return next;
-      });
-      return;
-    }
-
-    if (digitsOnly.length > 1) {
-      const next = ['', '', '', '', '', ''];
-      for (let i = 0; i < 6; i++) {
-        next[i] = digitsOnly[i] ?? '';
-      }
-      setOtpDigits(next);
-      otpInputRefs.current[Math.min(digitsOnly.length, 5)]?.focus();
-      return;
-    }
-
-    setOtpDigits((prev) => {
-      const next = [...prev];
-      next[index] = digitsOnly;
-      return next;
-    });
-    if (index < 5) {
-      otpInputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !otpDigits[index] && index > 0) {
-      otpInputRefs.current[index - 1]?.focus();
-    }
-  };
-
-  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    e.preventDefault();
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (!pasted) return;
-    const next = ['', '', '', '', '', ''];
-    for (let i = 0; i < 6; i++) {
-      next[i] = pasted[i] ?? '';
-    }
-    setOtpDigits(next);
-    otpInputRefs.current[Math.min(pasted.length, 5)]?.focus();
-  };
-
-  const handleVerifySubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setModalError(null);
-    setModalNotice(null);
-    const code = otpDigits.join('');
-    if (code.length !== 6) {
-      setModalError('Please enter or paste the complete 6-digit verification code from your email.');
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      await onVerifySignUpOtp(email, code);
-      // Keep email & password populated in the Login form so the user can sign in immediately
-      setOtpDigits(['', '', '', '', '', '']);
-      setVerifyModalOpen(false);
-      setView('login');
-      setSuccessMsg(
-        `Email verified for ${email.trim()}! Your credentials are ready — click Log In to continue.`
-      );
-    } catch (err) {
-      setModalError(
-        err instanceof Error ? err.message : 'Invalid or expired 6-digit code. Please try again.'
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleResendCode = async () => {
-    if (resendCooldown > 0 || isLoading) return;
-    setModalError(null);
-    setModalNotice(null);
-    setIsLoading(true);
-    try {
-      await onResendSignUpOtp(email);
-      setResendCooldown(60);
-      setModalNotice(`A fresh confirmation email and 6-digit code were sent to ${email.trim()}.`);
-    } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Unable to resend verification email.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleCloseVerifyModal = () => {
-    if (isLoading) return;
-    setVerifyModalOpen(false);
-    setView('login');
   };
 
   return (
@@ -812,126 +675,6 @@ export function AuthPage({
                 </UiButton>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Post-Sign-Up Email Confirmation & Verification Pop-Up Modal */}
-      {verifyModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="verify-email-modal-title"
-        >
-          <div
-            className="fixed inset-0 bg-ink-primary/45"
-            onClick={handleCloseVerifyModal}
-          />
-          <div className="relative z-10 w-full max-w-md rounded-2xl bg-surface p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
-                  <Mail className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="typo-meta-header">Email Verification Required</p>
-                  <h2 id="verify-email-modal-title" className="typo-card-heading mt-0.5">
-                    Confirm Your Email Address
-                  </h2>
-                </div>
-              </div>
-              <UiButton
-                variant="subtle"
-                size="icon"
-                disabled={isLoading}
-                onClick={handleCloseVerifyModal}
-                aria-label="Close verification modal"
-              >
-                <Xmark className="h-4 w-4" />
-              </UiButton>
-            </div>
-
-            <div className="mt-4 rounded-xl bg-[#F6F8F6] px-4 py-3 text-[12.5px] leading-relaxed text-ink-secondary">
-              <strong className="text-ink-primary">
-                Check your email and confirm your account before logging in.
-              </strong>{' '}
-              We sent a confirmation to <strong className="text-ink-primary">{email}</strong>. You
-              can click the link in your email or paste the 6-digit code below.
-            </div>
-
-            {modalError && (
-              <div className="mt-3 flex items-start gap-2 rounded-[12px] bg-[#FEF2F2] px-3.5 py-2.5 text-[12px] font-medium text-[#991B1B]">
-                <WarningTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{modalError}</span>
-              </div>
-            )}
-
-            {modalNotice && (
-              <div className="mt-3 flex items-start gap-2 rounded-[12px] bg-brand-soft px-3.5 py-2.5 text-[12px] font-medium text-brand">
-                <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{modalNotice}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleVerifySubmit} className="mt-5 space-y-4">
-              <div className="flex items-center justify-center gap-2 sm:gap-2.5">
-                {otpDigits.map((digit, idx) => (
-                  <input
-                    key={idx}
-                    ref={(el) => {
-                      otpInputRefs.current[idx] = el;
-                    }}
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-                    maxLength={6}
-                    value={digit}
-                    onChange={(e) => handleOtpChange(idx, e.target.value)}
-                    onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                    onPaste={handleOtpPaste}
-                    aria-label={`Verification digit ${idx + 1}`}
-                    className="tabular-nums h-12 w-11 rounded-[12px] bg-[#EDF4EF] text-center text-[19px] font-bold text-ink-primary focus:bg-[#DFECE3] focus:outline-none"
-                  />
-                ))}
-              </div>
-
-              <div className="space-y-2.5 pt-1">
-                <UiButton
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  fullWidth
-                  disabled={isLoading || otpDigits.join('').length !== 6}
-                >
-                  {isLoading ? 'Verifying...' : 'Verify 6-Digit Code'}
-                </UiButton>
-
-                <UiButton
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  fullWidth
-                  disabled={isLoading}
-                  onClick={handleCloseVerifyModal}
-                >
-                  Back to Log In
-                </UiButton>
-              </div>
-            </form>
-
-            <div className="mt-4 text-center">
-              <UiButton
-                variant="subtle"
-                size="sm"
-                onClick={handleResendCode}
-                disabled={resendCooldown > 0 || isLoading}
-              >
-                {resendCooldown > 0
-                  ? `Resend verification email (${resendCooldown}s)`
-                  : 'Resend verification email'}
-              </UiButton>
-            </div>
           </div>
         </div>
       )}
