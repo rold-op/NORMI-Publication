@@ -388,12 +388,10 @@ export function DashboardView({
       </ScrollReveal>
 
       {/* Row 3: 5/7 Split (Missing Portrait Queue | Recent Activity Table) */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
         {/* Left Column: Missing Portrait Queue */}
-        <div className="space-y-5 lg:col-span-5">
-          {/* Missing Portrait Queue */}
-          <ScrollReveal delay={0.05}>
-            <div className="card-archival p-5">
+        <ScrollReveal delay={0.05} className="lg:col-span-5">
+          <div className="card-archival flex h-full flex-col p-5">
             <div className="flex items-center justify-between gap-2 border-b border-hairline pb-3">
               <div>
                 <h3 className="typo-card-heading">Missing Portrait Queue</h3>
@@ -411,7 +409,7 @@ export function DashboardView({
               </UiButton>
             </div>
 
-            <div className="mt-3 max-h-64 space-y-1 overflow-y-auto">
+            <div className="mt-3 h-64 space-y-1 overflow-y-auto">
               {missingQueue.length === 0 ? (
                 <div className="rounded-xl border border-hairline bg-brand-soft/60 p-4 text-center">
                   <p className="text-[13px] font-semibold text-brand">
@@ -448,71 +446,70 @@ export function DashboardView({
                 ))
               )}
             </div>
-            </div>
-          </ScrollReveal>
-        </div>
+          </div>
+        </ScrollReveal>
 
-        {/* Right Column: Editorial Activity Log Table (Reference Recent Activity Table) */}
+        {/* Right Column: Editorial Activity Log Table (matched height & scroll to Missing Portrait Queue) */}
         <ScrollReveal delay={0.06} className="lg:col-span-7">
           <div className="card-archival flex h-full flex-col p-5">
-          <div className="flex items-center justify-between gap-2 pb-4">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-soft text-brand">
-                <Clock className="h-4 w-4" />
-              </span>
-              <div>
-                <h3 className="typo-card-heading">Recent Activity</h3>
-                <p className="text-[12px] text-ink-secondary">
-                  Latest updates to the student directory, yearbooks, and school papers.
-                </p>
+            <div className="flex items-center justify-between gap-2 border-b border-hairline pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-soft text-brand">
+                  <Clock className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="typo-card-heading">Recent Activity</h3>
+                  <p className="mt-0.5 text-[12px] text-ink-secondary">
+                    Latest updates to the student directory, yearbooks, and school papers.
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="flex-1 overflow-x-auto">
-            <table className="min-w-full border-collapse text-left">
-              <thead>
-                <tr className="rounded-lg bg-canvas">
-                  <th className="typo-meta-header rounded-l-lg px-3.5 py-2.5">Activity</th>
-                  <th className="typo-meta-header px-3.5 py-2.5">Staff</th>
-                  <th className="typo-meta-header px-3.5 py-2.5">Timestamp</th>
-                  <th className="typo-meta-header rounded-r-lg px-3.5 py-2.5 text-right">
-                    Module
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="text-[12.5px]">
-                {auditLogs.slice(0, 10).map((log) => {
-                  const Icon = getLogIcon(log.action_type);
-                  return (
-                    <tr key={log.id} className="transition-colors hover:bg-brand-soft/40">
-                      <td className="px-3.5 py-3">
-                        <div className="flex items-start gap-2.5">
-                          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
-                            <Icon className="h-3.5 w-3.5" />
+            <div className="mt-3 h-64 overflow-auto">
+              <table className="min-w-full border-collapse text-left">
+                <thead className="sticky top-0 z-10 bg-canvas">
+                  <tr className="rounded-lg bg-canvas">
+                    <th className="typo-meta-header rounded-l-lg px-3.5 py-2.5">Activity</th>
+                    <th className="typo-meta-header px-3.5 py-2.5">Staff</th>
+                    <th className="typo-meta-header px-3.5 py-2.5">Timestamp</th>
+                    <th className="typo-meta-header rounded-r-lg px-3.5 py-2.5 text-right">
+                      Module
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="text-[12.5px]">
+                  {auditLogs.slice(0, 25).map((log) => {
+                    const Icon = getLogIcon(log.action_type);
+                    return (
+                      <tr key={log.id} className="transition-colors hover:bg-brand-soft/40">
+                        <td className="px-3.5 py-3">
+                          <div className="flex items-start gap-2.5">
+                            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
+                              <Icon className="h-3.5 w-3.5" />
+                            </span>
+                            <span className="leading-snug text-ink-primary">{log.action}</span>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-3.5 py-3 font-medium text-ink-secondary">
+                          {log.actor_name}
+                        </td>
+                        <td className="tabular-nums whitespace-nowrap px-3.5 py-3 text-ink-secondary">
+                          {formatTimestamp(log.created_at)}
+                        </td>
+                        <td className="whitespace-nowrap px-3.5 py-3 text-right">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${LOG_BADGE_MAP[log.action_type]}`}
+                          >
+                            {log.action_type}
                           </span>
-                          <span className="leading-snug text-ink-primary">{log.action}</span>
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-3 font-medium text-ink-secondary">
-                        {log.actor_name}
-                      </td>
-                      <td className="tabular-nums whitespace-nowrap px-3.5 py-3 text-ink-secondary">
-                        {formatTimestamp(log.created_at)}
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-3 text-right">
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${LOG_BADGE_MAP[log.action_type]}`}
-                        >
-                          {log.action_type}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </ScrollReveal>
       </div>
