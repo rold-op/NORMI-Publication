@@ -248,29 +248,13 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
 
     suppressOtpAutoLoginRef.current = true;
     try {
-      const { data, error } = await supabaseClient.auth.verifyOtp({
+      const { error } = await supabaseClient.auth.verifyOtp({
         email: email.trim(),
         token: cleanedToken,
         type: 'signup',
       });
       if (error) {
         throw new Error(error.message);
-      }
-
-      // Record verified profile row before signing out so user logs in cleanly with their new credentials
-      if (data.user?.id && data.user.email) {
-        const nowIso = new Date().toISOString();
-        await supabaseClient.from('user_profiles').upsert(
-          {
-            id: data.user.id,
-            email: data.user.email,
-            full_name: (data.user.user_metadata?.full_name as string | undefined) ?? null,
-            auth_provider: 'email',
-            email_verified_at: nowIso,
-            updated_at: nowIso,
-          },
-          { onConflict: 'id' }
-        );
       }
 
       // Sign out temporary session so the user proceeds to log in with their registered email & password
