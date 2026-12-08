@@ -14,6 +14,8 @@ import { UiButton } from '../common/UiButton';
 
 type AuthView = 'login' | 'signup';
 
+const REMEMBERED_EMAIL_KEY = 'normi_pub_remembered_email';
+
 interface AuthPageProps {
   initialError?: string | null;
   onSignIn: (email: string, password: string) => Promise<void>;
@@ -25,6 +27,7 @@ interface AuthPageProps {
   ) => Promise<{ hasSession: boolean }>;
   onVerifySignUpOtp: (email: string, token: string) => Promise<void>;
   onResendSignUpOtp: (email: string) => Promise<void>;
+  onSendPasswordReset?: (email: string) => Promise<void>;
 }
 
 function getTimeOfDayGreeting(): string {
@@ -40,10 +43,31 @@ export function AuthPage({
   onSignUpWithOtp,
   onVerifySignUpOtp,
   onResendSignUpOtp,
+  onSendPasswordReset,
 }: AuthPageProps) {
   const [view, setView] = useState<AuthView>('login');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return window.localStorage.getItem(REMEMBERED_EMAIL_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [rememberMe, setRememberMe] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return Boolean(window.localStorage.getItem(REMEMBERED_EMAIL_KEY));
+    } catch {
+      return false;
+    }
+  });
   const [password, setPassword] = useState('');
+  const [forgotModalOpen, setForgotModalOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
   const [signupFullName, setSignupFullName] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
@@ -118,11 +142,54 @@ export function AuthPage({
 
     setIsLoading(true);
     try {
+      try {
+        if (rememberMe) {
+          window.localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());
+        } else {
+          window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+        }
+      } catch {
+        // Ignore storage errors
+      }
       await onSignIn(email, password);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to sign in. Check your credentials.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleOpenForgotModal = () => {
+    setResetEmail(email.trim());
+    setResetError(null);
+    setResetSuccess(null);
+    setForgotModalOpen(true);
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetError(null);
+    setResetSuccess(null);
+
+    if (!resetEmail.trim()) {
+      setResetError('Please enter your registered email address.');
+      return;
+    }
+    if (!onSendPasswordReset) {
+      setResetError('Password reset is not available right now.');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      await onSendPasswordReset(resetEmail);
+      setResetSuccess(
+        `Password reset instructions have been sent to ${resetEmail.trim()}. Please check your inbox.`
+      );
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : 'Unable to send password reset email.');
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -391,6 +458,36 @@ export function AuthPage({
                   </button>
                 </div>
 
+                <div className="flex items-center justify-between px-0.5 pt-0.5">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] font-medium text-ink-secondary select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setRememberMe(next);
+                        if (!next) {
+                          try {
+                            window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+                          } catch {
+                            // Ignore storage errors
+                          }
+                        }
+                      }}
+                      className="h-4 w-4 cursor-pointer rounded accent-[#17582D]"
+                    />
+                    <span>Remember me</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenForgotModal}
+                    className="text-[12.5px] font-semibold text-brand hover:underline"
+                  >
+                    Forgot my password
+                  </button>
+                </div>
+
                 <div className="pt-1">
                   <UiButton
                     type="submit"
@@ -564,6 +661,95 @@ export function AuthPage({
 
         </div>
       </main>
+
+      {/* Forgot Password Modal */}
+      {forgotModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forgot-password-modal-title"
+        >
+          <div
+            className="fixed inset-0 bg-ink-primary/45"
+            onClick={() => {
+              if (!resetLoading) setForgotModalOpen(false);
+            }}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl bg-surface p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
+                  <Lock className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="typo-meta-header">Account Recovery</p>
+                  <h2 id="forgot-password-modal-title" className="typo-card-heading mt-0.5">
+                    Reset Your Password
+                  </h2>
+                </div>
+              </div>
+              <UiButton
+                variant="subtle"
+                size="icon"
+                disabled={resetLoading}
+                onClick={() => setForgotModalOpen(false)}
+                aria-label="Close password reset modal"
+              >
+                <Xmark className="h-4 w-4" />
+              </UiButton>
+            </div>
+
+            <p className="mt-4 text-[12.5px] leading-relaxed text-ink-secondary">
+              Enter the email address associated with your publication account and we&apos;ll send
+              you a password reset link.
+            </p>
+
+            {resetError && (
+              <div className="mt-3 flex items-start gap-2 rounded-[12px] bg-[#FEF2F2] px-3.5 py-2.5 text-[12px] font-medium text-[#991B1B]">
+                <WarningTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{resetError}</span>
+              </div>
+            )}
+
+            {resetSuccess && (
+              <div className="mt-3 flex items-start gap-2 rounded-[12px] bg-brand-soft px-3.5 py-2.5 text-[12px] font-medium text-brand">
+                <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{resetSuccess}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleForgotSubmit} className="mt-4 space-y-4">
+              <div className="relative flex items-center">
+                <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  placeholder="Enter your email address"
+                  className="h-[44px] w-full rounded-[12px] bg-[#EDF4EF] pl-10 pr-4 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary/80 focus:bg-[#E4EFE8] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <UiButton
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  disabled={resetLoading}
+                  onClick={() => setForgotModalOpen(false)}
+                >
+                  Cancel
+                </UiButton>
+                <UiButton type="submit" variant="primary" size="md" disabled={resetLoading}>
+                  {resetLoading ? 'Sending Link...' : 'Send Reset Link'}
+                </UiButton>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Post-Sign-Up Email Confirmation & Verification Pop-Up Modal */}
       {verifyModalOpen && (

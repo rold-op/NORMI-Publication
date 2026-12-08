@@ -1339,6 +1339,7 @@ export function App() {
           onSignUpWithOtp={auth.signUpWithOtp}
           onVerifySignUpOtp={auth.verifySignUpOtp}
           onResendSignUpOtp={auth.resendSignUpOtp}
+          onSendPasswordReset={auth.sendPasswordReset}
         />
         <ToastBanner toasts={toasts} onDismiss={dismissToast} />
       </MotionConfig>

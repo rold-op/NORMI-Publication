@@ -29,6 +29,7 @@ export interface AuthState {
   signUpWithOtp: (fullName: string, email: string, password: string) => Promise<{ hasSession: boolean }>;
   verifySignUpOtp: (email: string, token: string) => Promise<void>;
   resendSignUpOtp: (email: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -264,6 +265,18 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
     }
   }, []);
 
+  const sendPasswordReset = useCallback(async (email: string) => {
+    if (!supabaseClient) {
+      throw new Error('Supabase client is not configured.');
+    }
+    const { error } = await supabaseClient.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/login`,
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabaseClient) return;
     const { error } = await supabaseClient.auth.signOut();
@@ -310,6 +323,7 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
     signUpWithOtp,
     verifySignUpOtp,
     resendSignUpOtp,
+    sendPasswordReset,
     signOut,
   };
 }
