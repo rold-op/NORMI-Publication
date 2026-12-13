@@ -212,6 +212,7 @@ export function ClaimExportModal({
       onExportComplete('Pop-up blocked — allow pop-ups to print the PDF report.');
       return;
     }
+    printWin.opener = null;
     const tableRowsHtml = rows
       .map((r) => `<tr>${r.map((cell) => `<td>${escapeXml(cell)}</td>`).join('')}</tr>`)
       .join('');

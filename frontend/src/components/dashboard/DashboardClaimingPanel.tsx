@@ -341,6 +341,8 @@ export function DashboardClaimingPanel({
                               <img
                                 src={thumb}
                                 alt={log.student_full_name}
+                                loading="lazy"
+                                decoding="async"
                                 className="h-full w-full object-cover"
                               />
                             ) : (

@@ -3,6 +3,7 @@ import { isGraduatingTier, type Department } from '../../../api/contracts/studen
 import { getSupabaseAdmin } from '../config/supabaseAdmin';
 import { authMiddleware, type AuthenticatedRequest } from '../middleware/authMiddleware';
 import { requirePermission } from '../middleware/rbacGuard';
+import { hasValidJpegMagicBytes, validateUuidParams } from '../middleware/securityMiddleware';
 import { portraitUploadMiddleware } from '../middleware/uploadMiddleware';
 import { recordAuditLog } from '../services/auditLog.service';
 import { compressAndStorePortrait } from '../services/imageCompression.service';
@@ -13,12 +14,20 @@ portraitsRouter.use(authMiddleware);
 
 portraitsRouter.post(
   '/:recordId',
+  validateUuidParams('recordId'),
   requirePermission('can_upload_photos'),
   portraitUploadMiddleware.single('portrait'),
   async (req: AuthenticatedRequest, res: Response, next) => {
     try {
       if (!req.file) {
         res.status(400).json({ error: 'A .jpg or .jpeg portrait file is required.' });
+        return;
+      }
+
+      if (!hasValidJpegMagicBytes(req.file.buffer)) {
+        res.status(415).json({
+          error: 'Invalid JPEG file signature. Only authentic .jpg or .jpeg images are accepted.',
+        });
         return;
       }
 

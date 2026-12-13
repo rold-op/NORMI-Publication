@@ -8,13 +8,19 @@ import {
   type PaperStatus,
   type SchoolPaperDTO,
 } from '@api/contracts/schoolPapers.contract';
+import { CoverPhotoPicker, type CoverPhotoSelection } from '../common/CoverPhotoPicker';
+import { DatePicker } from '../common/DatePicker';
 import { HoverDropdown } from '../common/HoverDropdown';
 
 interface SchoolPaperModalProps {
   editing: SchoolPaperDTO | null;
   open: boolean;
   onClose: () => void;
-  onSubmit: (payload: CreateSchoolPaperPayload, existingId?: string) => void;
+  onSubmit: (
+    payload: CreateSchoolPaperPayload,
+    existingId?: string,
+    coverSelection?: CoverPhotoSelection
+  ) => void;
 }
 
 export function SchoolPaperModal({ editing, open, onClose, onSubmit }: SchoolPaperModalProps) {
@@ -27,6 +33,11 @@ export function SchoolPaperModal({ editing, open, onClose, onSubmit }: SchoolPap
   const [releaseDate, setReleaseDate] = useState('');
   const [managingEditor, setManagingEditor] = useState('');
   const [status, setStatus] = useState<PaperStatus>('Layouting');
+  const [coverSelection, setCoverSelection] = useState<CoverPhotoSelection>({
+    blob: null,
+    previewUrl: null,
+    removed: false,
+  });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,6 +53,11 @@ export function SchoolPaperModal({ editing, open, onClose, onSubmit }: SchoolPap
       setReleaseDate(editing.release_date ?? '');
       setManagingEditor(editing.managing_editor);
       setStatus(editing.status);
+      setCoverSelection({
+        blob: null,
+        previewUrl: editing.cover_photo_url ?? null,
+        removed: false,
+      });
     } else {
       setVolumeIssue('');
       setSchoolYear('2025-2026');
@@ -52,6 +68,11 @@ export function SchoolPaperModal({ editing, open, onClose, onSubmit }: SchoolPap
       setReleaseDate('');
       setManagingEditor('');
       setStatus('Layouting');
+      setCoverSelection({
+        blob: null,
+        previewUrl: null,
+        removed: false,
+      });
     }
   }, [editing, open]);
 
@@ -84,8 +105,10 @@ export function SchoolPaperModal({ editing, open, onClose, onSubmit }: SchoolPap
         release_date: releaseDate.trim() || null,
         managing_editor: managingEditor.trim(),
         status,
+        ...(coverSelection.removed ? { cover_photo_url: null } : {}),
       },
-      editing?.id
+      editing?.id,
+      coverSelection
     );
   };
 
@@ -199,14 +222,19 @@ export function SchoolPaperModal({ editing, open, onClose, onSubmit }: SchoolPap
             </div>
             <div>
               <label className="typo-meta-header mb-1 block">Release Date (Optional)</label>
-              <input
-                type="date"
+              <DatePicker
                 value={releaseDate}
-                onChange={(e) => setReleaseDate(e.target.value)}
-                className="tabular-nums w-full rounded-lg border border-hairline bg-canvas px-3 py-2 text-[13px] text-ink-primary focus:border-brand focus:bg-surface focus:outline-none"
+                onChange={setReleaseDate}
+                placeholder="Select release date"
               />
             </div>
           </div>
+
+          <CoverPhotoPicker
+            initialCoverUrl={editing?.cover_photo_url ?? null}
+            label="School Paper Cover Photo (Optional)"
+            onChange={setCoverSelection}
+          />
 
           <div className="flex items-center justify-end gap-2.5 border-t border-hairline pt-4">
             <button

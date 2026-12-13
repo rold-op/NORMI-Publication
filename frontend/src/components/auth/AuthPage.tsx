@@ -15,25 +15,29 @@ import { UiButton } from '../common/UiButton';
 type AuthView = 'login' | 'signup' | 'reset-password';
 
 const REMEMBERED_EMAIL_KEY = 'normi_pub_remembered_email';
-const REMEMBERED_CREDENTIALS_KEY = 'normi_pub_remembered_credentials';
+const LEGACY_CREDENTIALS_KEY = 'normi_pub_remembered_credentials';
 
 function readRememberedCredentials(): { remember: boolean; email: string; password: string } {
   if (typeof window === 'undefined') {
     return { remember: false, email: '', password: '' };
   }
   try {
-    const raw = window.localStorage.getItem(REMEMBERED_CREDENTIALS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { email?: string; password?: string };
-      return {
-        remember: true,
-        email: typeof parsed.email === 'string' ? parsed.email : '',
-        password: typeof parsed.password === 'string' ? parsed.password : '',
-      };
+    // Immediately migrate & purge any legacy plaintext password storage
+    const legacyRaw = window.localStorage.getItem(LEGACY_CREDENTIALS_KEY);
+    if (legacyRaw) {
+      try {
+        const parsed = JSON.parse(legacyRaw) as { email?: string };
+        if (typeof parsed.email === 'string' && parsed.email.trim()) {
+          window.localStorage.setItem(REMEMBERED_EMAIL_KEY, parsed.email.trim());
+        }
+      } catch {
+        // Ignore malformed legacy payload
+      }
+      window.localStorage.removeItem(LEGACY_CREDENTIALS_KEY);
     }
-    const legacyEmail = window.localStorage.getItem(REMEMBERED_EMAIL_KEY);
-    if (legacyEmail) {
-      return { remember: true, email: legacyEmail, password: '' };
+    const savedEmail = window.localStorage.getItem(REMEMBERED_EMAIL_KEY);
+    if (savedEmail) {
+      return { remember: true, email: savedEmail, password: '' };
     }
   } catch {
     // Ignore storage errors
@@ -41,13 +45,11 @@ function readRememberedCredentials(): { remember: boolean; email: string; passwo
   return { remember: false, email: '', password: '' };
 }
 
-function saveRememberedCredentials(email: string, password: string): void {
+function saveRememberedCredentials(email: string, _password: string): void {
   try {
-    window.localStorage.setItem(
-      REMEMBERED_CREDENTIALS_KEY,
-      JSON.stringify({ email: email.trim(), password })
-    );
-    window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+    // Security: persist email identifier only — never store plaintext passwords in localStorage
+    window.localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());
+    window.localStorage.removeItem(LEGACY_CREDENTIALS_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -55,7 +57,7 @@ function saveRememberedCredentials(email: string, password: string): void {
 
 function clearRememberedCredentials(): void {
   try {
-    window.localStorage.removeItem(REMEMBERED_CREDENTIALS_KEY);
+    window.localStorage.removeItem(LEGACY_CREDENTIALS_KEY);
     window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
   } catch {
     // Ignore storage errors
@@ -198,10 +200,34 @@ function evaluatePasswordStrength(pw: string): PasswordStrength {
   };
 }
 
+function GoogleGIcon({ className = 'h-[18px] w-[18px] shrink-0' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.56-5.17 3.56-8.65z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.95H1.3v3.09A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.3 14.29A7.2 7.2 0 0 1 4.92 12c0-.79.14-1.56.38-2.29V6.62H1.3A12 12 0 0 0 0 12c0 1.94.46 3.77 1.3 5.38l4-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.3 6.62l4 3.09c.94-2.84 3.58-4.94 6.7-4.94z"
+      />
+    </svg>
+  );
+}
+
 export function AuthPage({
   initialError = null,
   isPasswordRecovery = false,
   onSignIn,
+  onSignInWithGoogle,
   onSignUpWithOtp,
   onSendPasswordReset,
   onUpdatePassword,
@@ -226,6 +252,7 @@ export function AuthPage({
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [signupConfirmPassword, setSignupConfirmPassword] = useState('');
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [signupFieldsUnlocked, setSignupFieldsUnlocked] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -421,10 +448,61 @@ export function AuthPage({
     }
   };
 
+  const handleGoogleLogin = async () => {
+    if (!onSignInWithGoogle || isGoogleLoading || isLoading) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsGoogleLoading(true);
+    try {
+      await onSignInWithGoogle();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to start Google Sign-In.');
+      setIsGoogleLoading(false);
+    }
+  };
+
+  const renderGoogleAuthSection = () => {
+    if (!onSignInWithGoogle) return null;
+    const isBusy = isGoogleLoading || isLoading;
+
+    return (
+      <div className="space-y-2">
+        <div className="relative flex items-center py-0.5">
+          <div className="flex-1 border-t border-hairline" />
+          <span className="px-3 text-[11.5px] font-medium lowercase tracking-[0.04em] text-ink-secondary/80">
+            or
+          </span>
+          <div className="flex-1 border-t border-hairline" />
+        </div>
+
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void handleGoogleLogin()}
+          className="btn-tactile flex h-[42px] w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-[12px] bg-[#EDF4EF] px-4 text-[13.5px] font-semibold text-ink-primary shadow-[0_1px_2px_rgba(16,24,40,0.06)] transition-colors hover:bg-[#DFECE3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isGoogleLoading ? (
+            <span
+              aria-hidden="true"
+              className="h-4 w-4 animate-spin rounded-full border-2 border-brand/25 border-t-brand"
+            />
+          ) : (
+            <GoogleGIcon />
+          )}
+          <span>{isGoogleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+        </button>
+
+        <p className="text-center text-[11.5px] font-medium text-ink-secondary">
+          Supports personal and institutional Google accounts
+        </p>
+      </div>
+    );
+  };
+
   return (
     <div
       style={{ backgroundImage: "url('/assets/login-bg.jpg')" }}
-      className="relative grid min-h-screen w-full grid-cols-1 bg-[#0D351B] bg-cover bg-center bg-no-repeat lg:grid-cols-12"
+      className="relative grid h-[100svh] max-h-[100svh] w-full grid-cols-1 overflow-hidden bg-[#0D351B] bg-cover bg-center bg-no-repeat lg:grid-cols-12"
     >
       {/* Subtle full-screen readability scrim preserving the green-and-gold wave artwork */}
       <div
@@ -433,16 +511,16 @@ export function AuthPage({
       />
 
       {/* Left Institutional Visual Panel */}
-      <aside className="relative z-10 hidden flex-col justify-between p-10 text-white lg:col-span-5 lg:flex xl:col-span-5">
+      <aside className="relative z-10 hidden h-full flex-col justify-between p-8 text-white lg:col-span-5 lg:flex xl:p-10">
         {/* Top-left brand lockup */}
         <div className="relative z-10 flex items-center gap-3.5">
           <NormiSealLogo
             variant="monochrome-white"
             imageSrc="/assets/normi-seal-white.png"
-            className="h-12 w-12 shrink-0"
+            className="h-11 w-11 shrink-0"
           />
           <div className="min-w-0">
-            <p className="text-[15.5px] font-bold tracking-[-0.02em] leading-snug text-white">
+            <p className="text-[15px] font-bold tracking-[-0.02em] leading-snug text-white">
               Northern Mindanao Colleges, Inc - Publication
             </p>
             <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#F5C14A]">
@@ -452,14 +530,14 @@ export function AuthPage({
         </div>
 
         {/* Center watermark seal */}
-        <div className="relative z-10 my-auto flex flex-col items-start py-12">
+        <div className="relative z-10 my-auto flex flex-col items-start py-6">
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#F5C14A]">
             Official Campus Press
           </p>
-          <h2 className="mt-3 text-[30px] font-bold leading-[1.18] tracking-[-0.03em] text-white">
+          <h2 className="mt-2.5 text-[28px] font-bold leading-[1.18] tracking-[-0.03em] text-white">
             Preserving every Norminian milestone.
           </h2>
-          <p className="mt-3 max-w-xs text-[13.5px] leading-relaxed text-white/80">
+          <p className="mt-2.5 max-w-xs text-[13px] leading-relaxed text-white/80">
             Manage graduating portraits, student archives, yearbooks, and school papers in one
             unified publication workspace.
           </p>
@@ -473,19 +551,19 @@ export function AuthPage({
       </aside>
 
       {/* Right Floating White Authentication Card over Full-Screen Background */}
-      <main className="relative z-10 flex flex-col items-center justify-center px-5 py-10 sm:px-10 lg:col-span-7 xl:col-span-7">
-        <div className="w-full max-w-[430px] rounded-3xl bg-[#FFFFFF]/95 px-7 py-9 shadow-[0_24px_60px_-15px_rgba(9,35,18,0.45)] backdrop-blur-md sm:px-9 sm:py-10">
+      <main className="relative z-10 flex h-full flex-col items-center justify-center overflow-hidden px-4 py-3 sm:px-8 lg:col-span-7">
+        <div className="w-full max-w-[420px] rounded-3xl bg-[#FFFFFF]/95 px-6 py-5 shadow-[0_24px_60px_-15px_rgba(9,35,18,0.45)] backdrop-blur-md sm:px-8 sm:py-6">
           {/* Centered Emblem + Timezone Greeting + Welcome Heading */}
           <div className="flex flex-col items-center text-center">
             <NorminianPublicationLogo
               imageSrc="/assets/publication-logo.png"
-              className="h-36 w-36"
+              className="h-20 w-20 sm:h-24 sm:w-24"
             />
             {view === 'login' && (
-              <p className="mt-4 text-[13px] font-semibold text-brand">{greeting}!</p>
+              <p className="mt-2.5 text-[12.5px] font-semibold text-brand">{greeting}!</p>
             )}
             <h1
-              className={`${view === 'login' ? 'mt-1' : 'mt-4'} text-[22px] font-bold tracking-[-0.025em] text-ink-primary`}
+              className={`${view === 'login' ? 'mt-0.5' : 'mt-2.5'} text-[20px] font-bold tracking-[-0.025em] text-ink-primary sm:text-[21px]`}
             >
               {view === 'login'
                 ? 'Welcome to Publication Department'
@@ -494,14 +572,14 @@ export function AuthPage({
                   : 'Set your new password'}
             </h1>
             {view === 'reset-password' && (
-              <p className="mt-1.5 text-[13px] text-ink-secondary">
+              <p className="mt-1 text-[12.5px] text-ink-secondary">
                 Enter a new password for your NORMI Publication account.
               </p>
             )}
           </div>
 
           {successMsg && (
-            <div className="mt-5 flex items-start gap-2.5 rounded-[12px] bg-brand-soft px-3.5 py-2.5 text-[12.5px] font-medium text-brand">
+            <div className="mt-3 flex items-start gap-2 rounded-[12px] bg-brand-soft px-3 py-2 text-[12px] font-medium text-brand">
               <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{successMsg}</span>
             </div>
@@ -509,12 +587,12 @@ export function AuthPage({
 
           {/* VIEW 1: LOG IN */}
           {view === 'login' && (
-            <div key="login-view" className="mt-7 space-y-4">
+            <div key="login-view" className="mt-4 space-y-3">
               <form
                 key="login-form"
                 onSubmit={handleLoginSubmit}
                 autoComplete={rememberMe ? 'on' : 'off'}
-                className="space-y-3"
+                className="space-y-2.5"
               >
                 <div className="relative flex items-center">
                   <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-secondary" />
@@ -612,7 +690,7 @@ export function AuthPage({
                     variant="primary"
                     size="lg"
                     fullWidth
-                    disabled={isLoading}
+                    disabled={isLoading || isGoogleLoading}
                   >
                     {isLoading ? 'Logging in...' : 'Log In'}
                   </UiButton>
@@ -624,6 +702,8 @@ export function AuthPage({
                   </p>
                 )}
               </form>
+
+              {renderGoogleAuthSection()}
 
               <p className="pt-2 text-center text-[11.5px] leading-relaxed text-ink-secondary/80">
                 By continuing, you agree to the{' '}
@@ -646,12 +726,12 @@ export function AuthPage({
 
           {/* VIEW 2: SIGN UP */}
           {view === 'signup' && (
-            <div key="signup-view" className="mt-7 space-y-4">
+            <div key="signup-view" className="mt-3.5 space-y-2.5">
               <form
                 key="signup-form"
                 onSubmit={handleSignUpSubmit}
                 autoComplete="off"
-                className="space-y-3"
+                className="space-y-2"
               >
                 <div>
                   <div className="relative flex items-center">
@@ -849,7 +929,7 @@ export function AuthPage({
                     variant="primary"
                     size="lg"
                     fullWidth
-                    disabled={isLoading}
+                    disabled={isLoading || isGoogleLoading}
                   >
                     {isLoading ? 'Signing up...' : 'Sign up'}
                   </UiButton>
@@ -861,6 +941,8 @@ export function AuthPage({
                   </p>
                 )}
               </form>
+
+              {renderGoogleAuthSection()}
 
               <p className="pt-2 text-center text-[13px] text-ink-secondary">
                 Already have an account?{' '}

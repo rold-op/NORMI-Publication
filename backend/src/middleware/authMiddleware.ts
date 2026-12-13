@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { EditorialBoardDTO } from '../../../api/contracts/editorialBoard.contract';
+import { EDITORIAL_BOARD_COLUMNS } from '../config/dbColumns';
 import { getSupabaseAdmin } from '../config/supabaseAdmin';
 import { isSupabaseConfigured } from '../config/env';
 
@@ -42,7 +43,7 @@ export async function authMiddleware(
 
     let { data: boardMember, error: boardError } = await supabase
       .from('editorial_board')
-      .select('*')
+      .select(EDITORIAL_BOARD_COLUMNS)
       .eq('auth_user_id', userData.user.id)
       .maybeSingle();
 
@@ -57,7 +58,7 @@ export async function authMiddleware(
         .from('editorial_board')
         .update({ auth_user_id: userData.user.id, status: 'Active' })
         .ilike('email', userData.user.email)
-        .select('*')
+        .select(EDITORIAL_BOARD_COLUMNS)
         .maybeSingle();
 
       if (linked) {
@@ -83,8 +84,9 @@ export async function authMiddleware(
             can_upload_photos: true,
             can_publish_editions: true,
             is_admin: false,
+            has_completed_onboarding: false,
           })
-          .select('*')
+          .select(EDITORIAL_BOARD_COLUMNS)
           .single();
         boardMember = created ?? null;
       }

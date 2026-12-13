@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Camera,
   ClockRotateRight,
@@ -23,7 +24,7 @@ import {
   type StudentWithRecordsDTO,
 } from '@api/contracts/students.contract';
 import { HoverDropdown } from '../common/HoverDropdown';
-import { SearchInputWithRecents } from '../common/SearchInputWithRecents';
+import { UnifiedStudentSearch } from '../common/UnifiedStudentSearch';
 import { UiButton } from '../common/UiButton';
 
 const STUDENTS_PER_PAGE = 100;
@@ -67,20 +68,37 @@ export function StudentsView({
   const [currentPage, setCurrentPage] = useState(1);
   const tableScrollRef = useRef<HTMLDivElement>(null);
 
-  const flatRows = students.flatMap((student) =>
-    student.records.map((record) => ({ student, record }))
+  const flatRows = useMemo(
+    () =>
+      students.flatMap((student) =>
+        student.records.map((record) => ({ student, record }))
+      ),
+    [students]
   );
 
-  const graduatingAll = flatRows.filter(({ record }) =>
-    isGraduatingTier(record.department, record.year_level)
-  );
-  const uploadedAll = graduatingAll.filter(({ record }) => Boolean(record.photo_url));
-  const pendingAll = graduatingAll.filter(({ record }) => !record.photo_url);
+  const { graduatingAll, uploadedAll, pendingAll } = useMemo(() => {
+    const grad = flatRows.filter(({ record }) =>
+      isGraduatingTier(record.department, record.year_level)
+    );
+    const uploaded = grad.filter(({ record }) => Boolean(record.photo_url));
+    const pending = grad.filter(({ record }) => !record.photo_url);
+    return { graduatingAll: grad, uploadedAll: uploaded, pendingAll: pending };
+  }, [flatRows]);
 
-  const departmentOptions = [
-    { value: 'ALL', label: 'All Departments' },
-    ...DEPARTMENT_ORDER.map((dept) => ({ value: dept, label: dept })),
-  ];
+  const handleDebouncedSearch = useCallback(
+    (val: string) => {
+      onUpdateFilters({ search: val });
+    },
+    [onUpdateFilters]
+  );
+
+  const departmentOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Departments' },
+      ...DEPARTMENT_ORDER.map((dept) => ({ value: dept, label: dept })),
+    ],
+    []
+  );
 
   const yearLevelPool =
     filters.department !== 'ALL'
@@ -130,61 +148,83 @@ export function StudentsView({
     { value: 'IN_PROGRESS', label: 'In Progress' },
   ];
 
-  const filteredRows = flatRows.filter(({ student, record }) => {
-    const query = filters.search.trim().toLowerCase();
-    if (query) {
-      const fullName = `${student.first_name} ${student.middle_initial ?? ''} ${student.last_name}`.toLowerCase();
-      const haystack = `${fullName} ${record.department_student_id} ${record.course_or_strand ?? ''}`.toLowerCase();
-      if (!haystack.includes(query)) return false;
-    }
+  const filteredRows = useMemo(
+    () =>
+      flatRows.filter(({ student, record }) => {
+        const query = filters.search.trim().toLowerCase();
+        if (query) {
+          const fullName = `${student.first_name} ${student.middle_initial ?? ''} ${student.last_name}`.toLowerCase();
+          const haystack = `${fullName} ${record.department_student_id} ${record.course_or_strand ?? ''} ${student.rfid_uid ?? ''}`.toLowerCase();
+          if (!haystack.includes(query)) return false;
+        }
 
-    if (filters.department !== 'ALL' && record.department !== filters.department) {
-      return false;
-    }
+        if (filters.department !== 'ALL' && record.department !== filters.department) {
+          return false;
+        }
 
-    if (filters.yearLevel !== 'ALL' && record.year_level !== filters.yearLevel) {
-      return false;
-    }
+        if (filters.yearLevel !== 'ALL' && record.year_level !== filters.yearLevel) {
+          return false;
+        }
 
-    if (!matchesSectionFilter(record.section, filters.section)) {
-      return false;
-    }
+        if (!matchesSectionFilter(record.section, filters.section)) {
+          return false;
+        }
 
-    if (
-      filters.strand !== 'ALL' &&
-      (record.course_or_strand ?? '') !== filters.strand &&
-      !(record.section ?? '').startsWith(`${filters.strand} - `)
-    ) {
-      return false;
-    }
+        if (
+          filters.strand !== 'ALL' &&
+          (record.course_or_strand ?? '') !== filters.strand &&
+          !(record.section ?? '').startsWith(`${filters.strand} - `)
+        ) {
+          return false;
+        }
 
-    if (filters.course !== 'ALL' && (record.course_or_strand ?? '') !== filters.course) {
-      return false;
-    }
+        if (filters.course !== 'ALL' && (record.course_or_strand ?? '') !== filters.course) {
+          return false;
+        }
 
-    const eligible = isGraduatingTier(record.department, record.year_level);
-    if (filters.photoStatus === 'UPLOADED' && !(eligible && record.photo_url)) return false;
-    if (filters.photoStatus === 'PENDING' && !(eligible && !record.photo_url)) return false;
-    if (filters.photoStatus === 'LOCKED' && eligible) return false;
+        const eligible = isGraduatingTier(record.department, record.year_level);
+        if (filters.photoStatus === 'UPLOADED' && !(eligible && record.photo_url)) return false;
+        if (filters.photoStatus === 'PENDING' && !(eligible && !record.photo_url)) return false;
+        if (filters.photoStatus === 'LOCKED' && eligible) return false;
 
-    if (filters.schoolYear === 'IN_PROGRESS' && record.school_year_graduated) return false;
-    if (
-      filters.schoolYear !== 'ALL' &&
-      filters.schoolYear !== 'IN_PROGRESS' &&
-      record.school_year_graduated !== filters.schoolYear
-    ) {
-      return false;
-    }
+        if (filters.schoolYear === 'IN_PROGRESS' && record.school_year_graduated) return false;
+        if (
+          filters.schoolYear !== 'ALL' &&
+          filters.schoolYear !== 'IN_PROGRESS' &&
+          record.school_year_graduated !== filters.schoolYear
+        ) {
+          return false;
+        }
 
-    return true;
-  });
+        return true;
+      }),
+    [flatRows, filters]
+  );
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / STUDENTS_PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);
   const pageStartIndex = (safePage - 1) * STUDENTS_PER_PAGE;
-  const paginatedRows = filteredRows.slice(pageStartIndex, pageStartIndex + STUDENTS_PER_PAGE);
+  const paginatedRows = useMemo(
+    () => filteredRows.slice(pageStartIndex, pageStartIndex + STUDENTS_PER_PAGE),
+    [filteredRows, pageStartIndex]
+  );
   const displayStart = filteredRows.length === 0 ? 0 : pageStartIndex + 1;
   const displayEnd = Math.min(pageStartIndex + STUDENTS_PER_PAGE, filteredRows.length);
+
+  // Virtualize roster rows whenever > 50 rows are rendered on screen
+  const shouldVirtualize = paginatedRows.length > 50;
+  const rowVirtualizer = useVirtualizer({
+    count: shouldVirtualize ? paginatedRows.length : 0,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: () => 74,
+    overscan: 8,
+  });
+  const virtualItems = shouldVirtualize ? rowVirtualizer.getVirtualItems() : [];
+  const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
+  const paddingBottom =
+    virtualItems.length > 0
+      ? rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end
+      : 0;
 
   useEffect(() => {
     setCurrentPage(1);
@@ -230,7 +270,7 @@ export function StudentsView({
   return (
     <section
       id="view-directory"
-      className="flex h-[calc(100vh-116px)] min-h-[540px] flex-col gap-4 overflow-hidden"
+      className="flex flex-col gap-4"
     >
       {/* Header (pinned) */}
       <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -289,11 +329,12 @@ export function StudentsView({
       {/* Filter Bar (pinned, overflow-visible so hover dropdowns never clip) */}
       <div className="card-archival shrink-0 p-3.5 overflow-visible">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12">
-          <SearchInputWithRecents
-            storageKey="students"
+          <UnifiedStudentSearch
+            students={students}
             value={filters.search}
-            onChange={(val) => onUpdateFilters({ search: val })}
-            placeholder="Search name, student ID, or course..."
+            onDebouncedChange={handleDebouncedSearch}
+            onSelectSuggestion={onOpenStudentInfo}
+            placeholder="Search by Name, 10-digit Student ID, Course, or RFID..."
             className="xl:col-span-4"
           />
 
@@ -398,9 +439,9 @@ export function StudentsView({
         </div>
       </div>
 
-      {/* Data Table (ONLY this student list scrolls; header & pagination stay pinned) */}
-      <div className="card-archival flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div ref={tableScrollRef} className="min-h-0 flex-1 overflow-auto">
+      {/* Data Table (sized to always display at least 10 full student rows with sticky header & pinned pagination) */}
+      <div className="card-archival flex flex-col overflow-hidden">
+        <div ref={tableScrollRef} className="h-[780px] min-h-[740px] overflow-auto">
           <table className="min-w-full border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-canvas">
               <tr className="border-b border-hairline bg-canvas">
@@ -419,140 +460,44 @@ export function StudentsView({
                     No student academic records match the active filter criteria.
                   </td>
                 </tr>
-              ) : (
-                paginatedRows.map(({ student, record }) => {
-                  const eligible = isGraduatingTier(record.department, record.year_level);
-                  const levelCount = student.records.length;
-
-                  return (
-                    <tr
-                      key={record.id}
-                      className="transition-colors hover:bg-brand-soft/50"
-                    >
-                      {/* Portrait (Read-Only Indicator) */}
-                      <td className="px-4 py-3">
-                        {eligible ? (
-                          record.photo_url ? (
-                            <div className="h-12 w-10 cursor-default select-none overflow-hidden rounded-md border border-hairline bg-canvas">
-                              <img
-                                src={record.photo_url}
-                                alt={`${student.first_name} ${student.last_name}`}
-                                className="pointer-events-none h-full w-full select-none object-cover"
-                              />
-                            </div>
-                          ) : (
-                            <div
-                              aria-label="Pending graduating portrait"
-                              className="flex h-12 w-10 cursor-default select-none items-center justify-center rounded-md border border-dashed border-gold bg-gold-soft text-gold-ink"
-                            >
-                              <Camera className="h-4 w-4" />
-                            </div>
-                          )
-                        ) : (
-                          <div
-                            aria-label={`Locked: portrait reserved for ${GRADUATING_TIER_MAP[record.department]} in ${record.department}`}
-                            className="flex h-12 w-10 cursor-default select-none items-center justify-center rounded-md border border-hairline bg-canvas text-ink-secondary"
-                          >
-                            <Lock className="h-4 w-4" />
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Student Name & Dept ID */}
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onOpenStudentInfo(student, record)}
-                            className="text-left font-semibold text-ink-primary hover:text-brand hover:underline"
-                          >
-                            {student.last_name}, {student.first_name}{' '}
-                            {student.middle_initial ?? ''}
-                          </button>
-                          <span className="tabular-nums inline-flex h-[20px] w-fit shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-hairline bg-canvas px-2 text-[11px] font-medium leading-none tracking-[0.01em] text-ink-secondary">
-                            {levelCount} {levelCount === 1 ? 'Level' : 'Levels'}
-                          </span>
-                        </div>
-                        <p className="tabular-nums mt-0.5 text-[12px] font-medium text-ink-secondary">
-                          {record.department_student_id}
-                        </p>
-                      </td>
-
-                      {/* Department & Course / Year */}
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-ink-primary">
-                          {record.department} • {record.year_level}
-                        </p>
-                        <p className="mt-0.5 text-[12px] text-ink-secondary">
-                          {record.course_or_strand || 'General Curriculum'}
-                          {record.section ? ` • ${record.section}` : ''}
-                        </p>
-                      </td>
-
-                      {/* SY Graduated & Read-Only Status Indicator */}
-                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle">
-                        <div className="inline-flex w-[126px] flex-col items-stretch gap-1.5 text-center">
-                          <p className="tabular-nums cursor-default text-center text-[13px] font-medium leading-tight text-ink-primary">
-                            {record.school_year_graduated
-                              ? `SY ${record.school_year_graduated}`
-                              : 'In Progress'}
-                          </p>
-                          {!eligible ? (
-                            <span className="inline-flex h-[22px] w-full cursor-default select-none items-center justify-center gap-1 whitespace-nowrap rounded-full border border-hairline bg-canvas px-2.5 text-[11px] font-medium leading-none tracking-[0.01em] text-ink-secondary">
-                              <Lock className="h-3 w-3 shrink-0" />
-                              <span>Locked</span>
-                            </span>
-                          ) : record.photo_url ? (
-                            <span className="tabular-nums inline-flex h-[22px] w-full cursor-default select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-brand-soft px-2.5 text-[11px] font-medium leading-none tracking-[0.01em] text-brand">
-                              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                              <span>JPEG • {record.photo_size_kb ?? 0} KB</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex h-[22px] w-full cursor-default select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-gold-soft px-2.5 text-[11px] font-medium leading-none tracking-[0.01em] text-gold-ink">
-                              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
-                              <span>Pending Portrait</span>
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Contact & Address */}
-                      <td className="max-w-[220px] px-4 py-3">
-                        <p className="tabular-nums font-medium text-ink-primary">
-                          {student.phone_number || '—'}
-                        </p>
-                        <p
-                          title={student.address}
-                          className="mt-0.5 truncate text-[12px] text-ink-secondary"
-                        >
-                          {student.address}
-                        </p>
-                      </td>
-
-                      {/* Actions */}
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-2.5">
-                          <UiButton
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => onOpenProgressionDrawer(student)}
-                          >
-                            <ClockRotateRight className="h-3.5 w-3.5" />
-                            <span>History</span>
-                          </UiButton>
-                          <UiButton
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => onOpenEditStudent(student, record)}
-                          >
-                            <EditPencil className="h-3.5 w-3.5" />
-                            <span>Edit</span>
-                          </UiButton>
-                        </div>
-                      </td>
+              ) : shouldVirtualize ? (
+                <>
+                  {paddingTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={6} style={{ height: `${paddingTop}px`, padding: 0 }} />
                     </tr>
-                  );
-                })
+                  )}
+                  {virtualItems.map((virtualRow) => {
+                    const rowItem = paginatedRows[virtualRow.index];
+                    if (!rowItem) return null;
+                    return (
+                      <StudentTableRow
+                        key={rowItem.record.id}
+                        student={rowItem.student}
+                        record={rowItem.record}
+                        onOpenStudentInfo={onOpenStudentInfo}
+                        onOpenProgressionDrawer={onOpenProgressionDrawer}
+                        onOpenEditStudent={onOpenEditStudent}
+                      />
+                    );
+                  })}
+                  {paddingBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={6} style={{ height: `${paddingBottom}px`, padding: 0 }} />
+                    </tr>
+                  )}
+                </>
+              ) : (
+                paginatedRows.map(({ student, record }) => (
+                  <StudentTableRow
+                    key={record.id}
+                    student={student}
+                    record={record}
+                    onOpenStudentInfo={onOpenStudentInfo}
+                    onOpenProgressionDrawer={onOpenProgressionDrawer}
+                    onOpenEditStudent={onOpenEditStudent}
+                  />
+                ))
               )}
             </tbody>
           </table>
@@ -626,3 +571,142 @@ const GRADUATING_TIER_MAP: Record<Department, string> = {
   College: '4th Year',
   Masteral: 'Masteral',
 };
+
+interface StudentTableRowProps {
+  student: StudentWithRecordsDTO;
+  record: AcademicRecordDTO;
+  onOpenStudentInfo: (student: StudentWithRecordsDTO, record: AcademicRecordDTO) => void;
+  onOpenProgressionDrawer: (student: StudentWithRecordsDTO) => void;
+  onOpenEditStudent: (student: StudentWithRecordsDTO, record: AcademicRecordDTO) => void;
+}
+
+const StudentTableRow = memo(function StudentTableRow({
+  student,
+  record,
+  onOpenStudentInfo,
+  onOpenProgressionDrawer,
+  onOpenEditStudent,
+}: StudentTableRowProps) {
+  const eligible = isGraduatingTier(record.department, record.year_level);
+  const levelCount = student.records.length;
+
+  return (
+    <tr className="transition-colors hover:bg-brand-soft/50">
+      {/* Portrait (Read-Only Indicator with explicit aspect-[3/4] + lazy decode) */}
+      <td className="px-4 py-3">
+        {eligible ? (
+          record.photo_url ? (
+            <div className="aspect-[3/4] w-9 cursor-default select-none overflow-hidden rounded-md border border-hairline bg-canvas">
+              <img
+                src={record.photo_url}
+                alt={`${student.first_name} ${student.last_name}`}
+                loading="lazy"
+                decoding="async"
+                className="pointer-events-none h-full w-full select-none object-cover"
+              />
+            </div>
+          ) : (
+            <div
+              aria-label="Pending graduating portrait"
+              className="flex aspect-[3/4] w-9 cursor-default select-none items-center justify-center rounded-md border border-dashed border-gold bg-gold-soft text-gold-ink"
+            >
+              <Camera className="h-4 w-4" />
+            </div>
+          )
+        ) : (
+          <div
+            aria-label={`Locked: portrait reserved for ${GRADUATING_TIER_MAP[record.department]} in ${record.department}`}
+            className="flex aspect-[3/4] w-9 cursor-default select-none items-center justify-center rounded-md border border-hairline bg-canvas text-ink-secondary"
+          >
+            <Lock className="h-4 w-4" />
+          </div>
+        )}
+      </td>
+
+      {/* Student Name & Dept ID */}
+      <td className="px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenStudentInfo(student, record)}
+            className="text-left font-semibold text-ink-primary hover:text-brand hover:underline"
+          >
+            {student.last_name}, {student.first_name} {student.middle_initial ?? ''}
+          </button>
+          <span className="tabular-nums inline-flex h-[20px] w-fit shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-hairline bg-canvas px-2 text-[11px] font-medium leading-none tracking-[0.01em] text-ink-secondary">
+            {levelCount} {levelCount === 1 ? 'Level' : 'Levels'}
+          </span>
+        </div>
+        <p className="tabular-nums mt-0.5 text-[12px] font-medium text-ink-secondary">
+          {record.department_student_id}
+        </p>
+      </td>
+
+      {/* Department & Course / Year */}
+      <td className="px-4 py-3">
+        <p className="font-medium text-ink-primary">
+          {record.department} • {record.year_level}
+        </p>
+        <p className="mt-0.5 text-[12px] text-ink-secondary">
+          {record.course_or_strand || 'General Curriculum'}
+          {record.section ? ` • ${record.section}` : ''}
+        </p>
+      </td>
+
+      {/* SY Graduated & Read-Only Status Indicator */}
+      <td className="whitespace-nowrap px-4 py-3 text-center align-middle">
+        <div className="inline-flex w-[126px] flex-col items-stretch gap-1.5 text-center">
+          <p className="tabular-nums cursor-default text-center text-[13px] font-medium leading-tight text-ink-primary">
+            {record.school_year_graduated ? `SY ${record.school_year_graduated}` : 'In Progress'}
+          </p>
+          {!eligible ? (
+            <span className="inline-flex h-[22px] w-full cursor-default select-none items-center justify-center gap-1 whitespace-nowrap rounded-full border border-hairline bg-canvas px-2.5 text-[11px] font-medium leading-none tracking-[0.01em] text-ink-secondary">
+              <Lock className="h-3 w-3 shrink-0" />
+              <span>Locked</span>
+            </span>
+          ) : record.photo_url ? (
+            <span className="tabular-nums inline-flex h-[22px] w-full cursor-default select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-brand-soft px-2.5 text-[11px] font-medium leading-none tracking-[0.01em] text-brand">
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
+              <span>JPEG • {record.photo_size_kb ?? 0} KB</span>
+            </span>
+          ) : (
+            <span className="inline-flex h-[22px] w-full cursor-default select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-gold-soft px-2.5 text-[11px] font-medium leading-none tracking-[0.01em] text-gold-ink">
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
+              <span>Pending Portrait</span>
+            </span>
+          )}
+        </div>
+      </td>
+
+      {/* Contact & Address */}
+      <td className="max-w-[220px] px-4 py-3">
+        <p className="tabular-nums font-medium text-ink-primary">{student.phone_number || '—'}</p>
+        <p title={student.address} className="mt-0.5 truncate text-[12px] text-ink-secondary">
+          {student.address}
+        </p>
+      </td>
+
+      {/* Actions */}
+      <td className="whitespace-nowrap px-4 py-3 text-right">
+        <div className="inline-flex items-center gap-2.5">
+          <UiButton
+            variant="secondary"
+            size="sm"
+            onClick={() => onOpenProgressionDrawer(student)}
+          >
+            <ClockRotateRight className="h-3.5 w-3.5" />
+            <span>History</span>
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            onClick={() => onOpenEditStudent(student, record)}
+          >
+            <EditPencil className="h-3.5 w-3.5" />
+            <span>Edit</span>
+          </UiButton>
+        </div>
+      </td>
+    </tr>
+  );
+});

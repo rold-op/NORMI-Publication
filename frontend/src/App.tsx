@@ -24,6 +24,7 @@ import { AuthPage } from './components/auth/AuthPage';
 import { LoginSuccessBurst } from './components/auth/LoginSuccessBurst';
 import { ClaimingView } from './components/claiming/ClaimingView';
 import { AppShell } from './components/common/AppShell';
+import type { CoverPhotoSelection } from './components/common/CoverPhotoPicker';
 import { ModuleSkeleton, SystemLoadingScreen } from './components/common/LoadingStates';
 import type { ActiveModule } from './components/common/Sidebar';
 import { ToastBanner, type ToastItem, type ToastVariant } from './components/common/ToastBanner';
@@ -34,6 +35,7 @@ import {
 import { DashboardView } from './components/dashboard/DashboardView';
 import { BoardMemberModal } from './components/editorial-board/BoardMemberModal';
 import { EditorialBoardView } from './components/editorial-board/EditorialBoardView';
+import { RoleOnboardingModal } from './components/onboarding/RoleOnboardingModal';
 import { SchoolPaperModal } from './components/school-papers/SchoolPaperModal';
 import { SchoolPapersView } from './components/school-papers/SchoolPapersView';
 import { CsvExportModal } from './components/students/CsvExportModal';
@@ -66,6 +68,7 @@ import {
   toggleBoardMemberStatusInDb,
   updateStudentInDb,
   uploadPortraitInDb,
+  uploadPublicationCoverInDb,
   verifyAcademicRecordInDb,
 } from './lib/archiveApi';
 import { buildInitialSeedState, type ArchiveStoreState } from './lib/seedData';
@@ -174,11 +177,76 @@ export function App() {
   }>({ open: false, editing: null });
 
   const [csvExportModalOpen, setCsvExportModalOpen] = useState(false);
-  const [isSyncingArchive, setIsSyncingArchive] = useState(false);
   const [loginSuccessBurstOpen, setLoginSuccessBurstOpen] = useState(false);
+  const [onboardingModalOpen, setOnboardingModalOpen] = useState(false);
   const [claimingLogs, setClaimingLogs] = useState<ClaimingLogDTO[]>([]);
 
   const auth = useSupabaseAuth(archive.boardMembers);
+
+  // Trigger mandatory, blocking post-login position onboarding whenever a newly registered
+  // non-admin user has not completed onboarding OR does not yet hold an active claimed position.
+  useEffect(() => {
+    if (!auth.isConnected || !auth.user?.id) {
+      setOnboardingModalOpen(false);
+      return;
+    }
+
+    if (auth.activeMember) {
+      const needsPositionOnboarding =
+        !auth.activeMember.is_admin &&
+        (auth.activeMember.has_completed_onboarding === false ||
+          !auth.activeMember.publication_role_id);
+      if (needsPositionOnboarding) {
+        setOnboardingModalOpen(true);
+      }
+      return;
+    }
+
+    // Fast-path direct check on login (does not wait for the full archive load)
+    if (!supabaseClient) return;
+    let cancelled = false;
+    void Promise.all([
+      supabaseClient
+        .from('editorial_board')
+        .select('is_admin, has_completed_onboarding, publication_role_id')
+        .eq('auth_user_id', auth.user.id)
+        .maybeSingle(),
+      supabaseClient
+        .from('publication_roles')
+        .select('id')
+        .eq('assigned_user_id', auth.user.id)
+        .maybeSingle(),
+    ]).then(([memberRes, roleRes]) => {
+      if (cancelled) return;
+      const member = memberRes.data;
+      const hasClaimedRole = Boolean(roleRes.data?.id);
+      if (
+        !member ||
+        (!member.is_admin &&
+          (member.has_completed_onboarding === false ||
+            !member.publication_role_id ||
+            !hasClaimedRole))
+      ) {
+        setOnboardingModalOpen(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.isConnected, auth.user?.id, auth.activeMember]);
+  const isSuperAdmin = Boolean(
+    auth.activeMember?.is_admin === true ||
+      auth.userEmail?.trim().toLowerCase() === 'superadmin@gmail.com'
+  );
+
+  // Guard Governance / Editorial Board strictly to Super Admin
+  useEffect(() => {
+    if (activeModule === 'editorial-board' && !isSuperAdmin) {
+      setActiveModule('dashboard');
+    }
+  }, [activeModule, isSuperAdmin]);
+
   const actorName = auth.userFullName ?? auth.activeMember?.full_name ?? auth.userEmail ?? 'Prof. Elena G. Valmores';
   const actorRole = auth.activeMember?.role ?? 'Publication Adviser';
   const actorInitials = actorName
@@ -330,40 +398,23 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const refreshLiveArchive = useCallback(
-    async (showSuccessToast = false) => {
-      if (!auth.isConnected) return;
-      setIsSyncingArchive(true);
-      try {
-        const remote = await fetchFullArchive();
-        setArchive(remote);
-        if (showSuccessToast) {
-          addToast(
-            'Database Synced',
-            `Loaded ${remote.students.length} students, ${remote.yearbooks.length} yearbooks, and ${remote.schoolPapers.length} school papers.`,
-            'success'
-          );
-        }
-      } catch (err) {
-        addToast(
-          'Database Sync Failed',
-          err instanceof Error ? err.message : 'Unable to fetch archive records from Supabase.',
-          'error'
-        );
-      } finally {
-        setIsSyncingArchive(false);
-      }
-    },
-    [auth.isConnected, addToast]
-  );
+  const refreshLiveArchive = useCallback(async () => {
+    if (!auth.isConnected) return;
+    try {
+      const remote = await fetchFullArchive();
+      setArchive(remote);
+    } catch {
+      // Silent background synchronization — never expose sync errors to frontend UI
+    }
+  }, [auth.isConnected]);
 
   useEffect(() => {
-    if (auth.isConnected) {
-      void refreshLiveArchive(false);
+    if (auth.isConnected && auth.user?.id) {
+      void refreshLiveArchive();
     }
-  }, [auth.isConnected, refreshLiveArchive]);
+  }, [auth.isConnected, auth.user?.id, refreshLiveArchive]);
 
-  // Real-time sync for Editorial Board changes in Supabase
+  // Silent real-time sync for Editorial Board changes in Supabase
   useEffect(() => {
     if (!auth.isConnected || !supabaseClient) return;
     const channel = supabaseClient
@@ -372,7 +423,7 @@ export function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'editorial_board' },
         () => {
-          void refreshLiveArchive(false);
+          void refreshLiveArchive();
         }
       )
       .subscribe();
@@ -605,9 +656,53 @@ export function App() {
     if (auth.isConnected) {
       const eligibleForPhoto = isGraduatingTier(payload.department, payload.year_level);
       const portraitToUpload = eligibleForPhoto ? payload.portraitOutput ?? null : null;
+      const previousStudents = archive.students;
 
-      try {
-        if (payload.mode === 'create') {
+      if (payload.mode === 'create') {
+        const tempStudentId = makeId('temp-st');
+        const tempRecordId = makeId('temp-rec');
+        const optimisticStudent: StudentWithRecordsDTO = {
+          id: tempStudentId,
+          first_name: payload.first_name,
+          middle_initial: payload.middle_initial || null,
+          last_name: payload.last_name,
+          gender: payload.gender || null,
+          address: payload.address,
+          phone_number: payload.phone_number || null,
+          created_at: nowIso,
+          updated_at: nowIso,
+          records: [
+            {
+              id: tempRecordId,
+              student_id: tempStudentId,
+              department: payload.department,
+              department_student_id: payload.department_student_id,
+              course_or_strand: payload.course_or_strand || null,
+              section: payload.section || null,
+              year_level: payload.year_level,
+              school_year_graduated: payload.school_year_graduated || null,
+              photo_url: portraitToUpload ? portraitToUpload.dataUrl : null,
+              photo_size_kb: portraitToUpload ? portraitToUpload.compressedKb : null,
+              created_at: nowIso,
+              updated_at: nowIso,
+            },
+          ],
+        };
+
+        // 1. Instant Optimistic UI
+        setStudentModalMode(null);
+        setArchive((prev) => ({
+          ...prev,
+          students: [optimisticStudent, ...prev.students],
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `Added ${payload.first_name} ${payload.last_name} (${payload.department_student_id}).`,
+            'Student Record'
+          ),
+        }));
+
+        // 2. Silent background persistence + ID swap (or rollback)
+        try {
           let created = await createStudentInDb(
             {
               first_name: payload.first_name,
@@ -644,21 +739,76 @@ export function App() {
           }
           setArchive((prev) => ({
             ...prev,
-            students: [created, ...prev.students],
-            auditLogs: appendAuditLog(
-              prev.auditLogs,
-              `Added ${payload.first_name} ${payload.last_name} (${payload.department_student_id}).`,
-              'Student Record'
-            ),
+            students: prev.students.map((st) => (st.id === tempStudentId ? created : st)),
           }));
+        } catch (err) {
+          setArchive((prev) => ({ ...prev, students: previousStudents }));
           addToast(
-            'Student Added',
-            `${payload.first_name} ${payload.last_name} saved to Supabase (${payload.department}).`,
-            'success'
+            'Save Failed — Reverted',
+            err instanceof Error ? err.message : 'Unable to save student record to database.',
+            'error'
           );
-        } else if (payload.mode === 'edit' && payload.studentId && payload.recordId) {
+        }
+        return;
+      }
+
+      if (payload.mode === 'edit' && payload.studentId && payload.recordId) {
+        const targetStudentId = payload.studentId;
+        const targetRecordId = payload.recordId;
+
+        // 1. Instant Optimistic UI
+        setStudentModalMode(null);
+        setArchive((prev) => ({
+          ...prev,
+          students: prev.students.map((st) =>
+            st.id === targetStudentId
+              ? {
+                  ...st,
+                  first_name: payload.first_name,
+                  middle_initial: payload.middle_initial || null,
+                  last_name: payload.last_name,
+                  gender: payload.gender || null,
+                  address: payload.address,
+                  phone_number: payload.phone_number || null,
+                  updated_at: nowIso,
+                  records: st.records.map((rec) =>
+                    rec.id === targetRecordId
+                      ? {
+                          ...rec,
+                          department: payload.department,
+                          department_student_id: payload.department_student_id,
+                          course_or_strand: payload.course_or_strand || null,
+                          section: payload.section || null,
+                          year_level: payload.year_level,
+                          school_year_graduated: payload.school_year_graduated || null,
+                          photo_url: !eligibleForPhoto
+                            ? null
+                            : portraitToUpload
+                              ? portraitToUpload.dataUrl
+                              : rec.photo_url,
+                          photo_size_kb: !eligibleForPhoto
+                            ? null
+                            : portraitToUpload
+                              ? portraitToUpload.compressedKb
+                              : rec.photo_size_kb,
+                          updated_at: nowIso,
+                        }
+                      : rec
+                  ),
+                }
+              : st
+          ),
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `Updated academic stage ${payload.department_student_id} for ${payload.first_name} ${payload.last_name}.`,
+            'Student Record'
+          ),
+        }));
+
+        // 2. Silent background persistence (or rollback)
+        try {
           let updated = await updateStudentInDb(
-            payload.studentId,
+            targetStudentId,
             {
               first_name: payload.first_name,
               middle_initial: payload.middle_initial || null,
@@ -666,7 +816,7 @@ export function App() {
               gender: payload.gender || null,
               address: payload.address,
               phone_number: payload.phone_number || null,
-              record_id: payload.recordId,
+              record_id: targetRecordId,
               department: payload.department,
               department_student_id: payload.department_student_id,
               course_or_strand: payload.course_or_strand || null,
@@ -678,15 +828,15 @@ export function App() {
           );
           if (portraitToUpload) {
             const uploaded = await uploadPortraitInDb(
-              payload.studentId,
-              payload.recordId,
+              targetStudentId,
+              targetRecordId,
               portraitToUpload,
               actorName
             );
             updated = {
               ...updated,
               records: updated.records.map((r) =>
-                r.id === payload.recordId
+                r.id === targetRecordId
                   ? { ...r, photo_url: uploaded.photo_url, photo_size_kb: uploaded.photo_size_kb }
                   : r
               ),
@@ -695,16 +845,56 @@ export function App() {
           setArchive((prev) => ({
             ...prev,
             students: prev.students.map((st) => (st.id === updated.id ? updated : st)),
-            auditLogs: appendAuditLog(
-              prev.auditLogs,
-              `Updated academic stage ${payload.department_student_id} for ${payload.first_name} ${payload.last_name}.`,
-              'Student Record'
-            ),
           }));
-          addToast('Record Updated', `Saved changes for ${payload.first_name} ${payload.last_name}.`, 'success');
-        } else if (payload.mode === 'add-level' && payload.studentId) {
+        } catch (err) {
+          setArchive((prev) => ({ ...prev, students: previousStudents }));
+          addToast(
+            'Update Failed — Reverted',
+            err instanceof Error ? err.message : 'Unable to save student changes.',
+            'error'
+          );
+        }
+        return;
+      }
+
+      if (payload.mode === 'add-level' && payload.studentId) {
+        const targetStudentId = payload.studentId;
+        const tempRecordId = makeId('temp-rec');
+        const optimisticRecord: AcademicRecordDTO = {
+          id: tempRecordId,
+          student_id: targetStudentId,
+          department: payload.department,
+          department_student_id: payload.department_student_id,
+          course_or_strand: payload.course_or_strand || null,
+          section: payload.section || null,
+          year_level: payload.year_level,
+          school_year_graduated: payload.school_year_graduated || null,
+          photo_url: portraitToUpload ? portraitToUpload.dataUrl : null,
+          photo_size_kb: portraitToUpload ? portraitToUpload.compressedKb : null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+
+        // 1. Instant Optimistic UI
+        setStudentModalMode(null);
+        setArchive((prev) => ({
+          ...prev,
+          students: prev.students.map((st) =>
+            st.id === targetStudentId
+              ? { ...st, updated_at: nowIso, records: [...st.records, optimisticRecord] }
+              : st
+          ),
+          auditLogs: appendAuditLog(
+            prev.auditLogs,
+            `Linked ${payload.department} (${payload.year_level}, ${payload.department_student_id}) to ${payload.first_name} ${payload.last_name}.`,
+            'Student Record'
+          ),
+        }));
+
+        // 2. Silent background persistence + ID swap (or rollback)
+        try {
           let newRec = await addAcademicLevelInDb(
-            payload.studentId,
+            targetStudentId,
             {
               department: payload.department,
               department_student_id: payload.department_student_id,
@@ -717,7 +907,7 @@ export function App() {
           );
           if (portraitToUpload) {
             const uploaded = await uploadPortraitInDb(
-              payload.studentId,
+              targetStudentId,
               newRec.id,
               portraitToUpload,
               actorName
@@ -731,28 +921,23 @@ export function App() {
           setArchive((prev) => ({
             ...prev,
             students: prev.students.map((st) =>
-              st.id === payload.studentId
-                ? { ...st, updated_at: nowIso, records: [...st.records, newRec] }
+              st.id === targetStudentId
+                ? {
+                    ...st,
+                    records: st.records.map((r) => (r.id === tempRecordId ? newRec : r)),
+                  }
                 : st
             ),
-            auditLogs: appendAuditLog(
-              prev.auditLogs,
-              `Linked ${payload.department} (${payload.year_level}, ${payload.department_student_id}) to ${payload.first_name} ${payload.last_name}.`,
-              'Student Record'
-            ),
           }));
+        } catch (err) {
+          setArchive((prev) => ({ ...prev, students: previousStudents }));
           addToast(
-            'Academic Level Linked',
-            `Attached ${payload.department} (${payload.year_level}) to ${payload.first_name} ${payload.last_name}.`,
-            'success'
+            'Link Level Failed — Reverted',
+            err instanceof Error ? err.message : 'Unable to attach academic level.',
+            'error'
           );
         }
-        setStudentModalMode(null);
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Unable to save student record to database.';
-        addToast('Save Failed', message, 'error');
-        throw new Error(message);
+        return;
       }
       return;
     }
@@ -1011,70 +1196,36 @@ export function App() {
 
   const handleSavePortrait = async (recordId: string, output: CompressedPortraitOutput) => {
     const nowIso = new Date().toISOString();
-    let label = recordId;
+    const ownerStudent =
+      portraitTarget?.student ??
+      archive.students.find((st) => st.records.some((r) => r.id === recordId));
+    const prevRecord = ownerStudent?.records.find((r) => r.id === recordId);
 
-    if (auth.isConnected) {
-      const ownerStudent =
-        portraitTarget?.student ??
-        archive.students.find((st) => st.records.some((r) => r.id === recordId));
-      if (!ownerStudent) {
-        addToast('Upload Failed', 'Unable to find student record for portrait upload.', 'error');
-        return;
-      }
-
-      try {
-        const uploaded = await uploadPortraitInDb(ownerStudent.id, recordId, output, actorName);
-        setArchive((prev) => ({
-          ...prev,
-          students: prev.students.map((st) => ({
-            ...st,
-            records: st.records.map((rec) => {
-              if (rec.id !== recordId) return rec;
-              label = `${st.first_name} ${st.last_name} (${rec.department_student_id})`;
-              return {
-                ...rec,
-                photo_url: uploaded.photo_url,
-                photo_size_kb: uploaded.photo_size_kb,
-                updated_at: nowIso,
-              };
-            }),
-          })),
-          auditLogs: appendAuditLog(
-            prev.auditLogs,
-            `Uploaded compressed JPEG portrait for ${label} (${output.originalKb} KB → ${uploaded.photo_size_kb} KB).`,
-            'Portrait'
-          ),
-        }));
-        setPortraitTarget(null);
-        addToast(
-          'Portrait Archived to Supabase',
-          `Compressed ${output.originalKb} KB → ${uploaded.photo_size_kb} KB (${output.width}×${output.height}px).`,
-          'success'
-        );
-      } catch (err) {
-        addToast(
-          'Portrait Upload Failed',
-          err instanceof Error ? err.message : 'Unable to upload portrait to Supabase Storage.',
-          'error'
-        );
-      }
+    if (auth.isConnected && !ownerStudent) {
+      addToast('Upload Failed', 'Unable to find student record for portrait upload.', 'error');
       return;
     }
 
+    const label = ownerStudent && prevRecord
+      ? `${ownerStudent.first_name} ${ownerStudent.last_name} (${prevRecord.department_student_id})`
+      : recordId;
+
+    // 1. Instant Optimistic UI: close modal & show compressed preview immediately (<50ms)
+    setPortraitTarget(null);
     setArchive((prev) => ({
       ...prev,
       students: prev.students.map((st) => ({
         ...st,
-        records: st.records.map((rec) => {
-          if (rec.id !== recordId) return rec;
-          label = `${st.first_name} ${st.last_name} (${rec.department_student_id})`;
-          return {
-            ...rec,
-            photo_url: output.dataUrl,
-            photo_size_kb: output.compressedKb,
-            updated_at: nowIso,
-          };
-        }),
+        records: st.records.map((rec) =>
+          rec.id === recordId
+            ? {
+                ...rec,
+                photo_url: output.dataUrl,
+                photo_size_kb: output.compressedKb,
+                updated_at: nowIso,
+              }
+            : rec
+        ),
       })),
       auditLogs: appendAuditLog(
         prev.auditLogs,
@@ -1083,201 +1234,263 @@ export function App() {
       ),
     }));
 
-    setPortraitTarget(null);
-    addToast(
-      'Portrait Archived',
-      `Compressed ${output.originalKb} KB → ${output.compressedKb} KB (${output.width}×${output.height}px).`,
-      'success'
-    );
-  };
-
-  const handleYearbookSubmit = async (payload: CreateYearbookPayload, existingId?: string) => {
-    if (auth.isConnected) {
-      try {
-        const saved = await saveYearbookInDb(payload, existingId, actorName);
-        setArchive((prev) => ({
-          ...prev,
-          yearbooks: existingId
-            ? prev.yearbooks.map((y) => (y.id === existingId ? saved : y))
-            : [saved, ...prev.yearbooks],
-          auditLogs: appendAuditLog(
-            prev.auditLogs,
-            `${existingId ? 'Updated' : 'Created'} Yearbook "${saved.title}" (${saved.status}).`,
-            'Yearbook'
-          ),
-        }));
-        setYearbookModalState({ open: false, editing: null });
-        addToast('Yearbook Saved', `${saved.title} (${saved.status}).`, 'success');
-      } catch (err) {
-        addToast(
-          'Yearbook Save Failed',
-          err instanceof Error ? err.message : 'Unable to save yearbook to Supabase.',
-          'error'
-        );
-      }
+    if (!auth.isConnected || !ownerStudent) {
+      addToast(
+        'Portrait Archived',
+        `Compressed ${output.originalKb} KB → ${output.compressedKb} KB (${output.width}×${output.height}px).`,
+        'success'
+      );
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    setArchive((prev) => {
-      const nextYearbooks = existingId
-        ? prev.yearbooks.map((y) => (y.id === existingId ? { ...y, ...payload, updated_at: nowIso } : y))
-        : [{ id: makeId('yb'), ...payload, created_at: nowIso }, ...prev.yearbooks];
-
-      return {
+    // 2. Silent background upload + swap confirmed signed URL (or rollback on failure)
+    try {
+      const uploaded = await uploadPortraitInDb(ownerStudent.id, recordId, output, actorName);
+      setArchive((prev) => ({
         ...prev,
-        yearbooks: nextYearbooks,
-        auditLogs: appendAuditLog(
-          prev.auditLogs,
-          `${existingId ? 'Updated' : 'Created'} Yearbook "${payload.title}" (${payload.status}).`,
-          'Yearbook'
+        students: prev.students.map((st) =>
+          st.id === ownerStudent.id
+            ? {
+                ...st,
+                records: st.records.map((rec) =>
+                  rec.id === recordId
+                    ? {
+                        ...rec,
+                        photo_url: uploaded.photo_url,
+                        photo_size_kb: uploaded.photo_size_kb,
+                      }
+                    : rec
+                ),
+              }
+            : st
         ),
-      };
-    });
-    setYearbookModalState({ open: false, editing: null });
-    addToast('Yearbook Saved', `${payload.title} (${payload.status}).`, 'success');
+      }));
+    } catch (err) {
+      // Strict rollback to previous portrait snapshot
+      setArchive((prev) => ({
+        ...prev,
+        students: prev.students.map((st) =>
+          st.id === ownerStudent.id
+            ? {
+                ...st,
+                records: st.records.map((rec) =>
+                  rec.id === recordId
+                    ? {
+                        ...rec,
+                        photo_url: prevRecord?.photo_url ?? null,
+                        photo_size_kb: prevRecord?.photo_size_kb ?? null,
+                      }
+                    : rec
+                ),
+              }
+            : st
+        ),
+      }));
+      addToast(
+        'Portrait Upload Failed — Reverted',
+        err instanceof Error ? err.message : 'Unable to upload portrait to Supabase Storage.',
+        'error'
+      );
+    }
   };
 
-  const handleSchoolPaperSubmit = async (payload: CreateSchoolPaperPayload, existingId?: string) => {
-    if (auth.isConnected) {
-      try {
-        const saved = await saveSchoolPaperInDb(payload, existingId, actorName);
-        setArchive((prev) => ({
-          ...prev,
-          schoolPapers: existingId
-            ? prev.schoolPapers.map((p) => (p.id === existingId ? saved : p))
-            : [saved, ...prev.schoolPapers],
-          auditLogs: appendAuditLog(
-            prev.auditLogs,
-            `${existingId ? 'Updated' : 'Logged'} ${saved.category} "${saved.title}" (${saved.volume_issue}).`,
-            'School Paper'
-          ),
-        }));
-        setPaperModalState({ open: false, editing: null });
-        addToast('Periodical Saved', `${saved.volume_issue} — ${saved.title}.`, 'success');
-      } catch (err) {
-        addToast(
-          'Periodical Save Failed',
-          err instanceof Error ? err.message : 'Unable to save school paper issue to Supabase.',
-          'error'
-        );
-      }
+  const handleYearbookSubmit = async (
+    payload: CreateYearbookPayload,
+    existingId?: string,
+    coverSelection?: CoverPhotoSelection
+  ) => {
+    const nowIso = new Date().toISOString();
+    const tempId = existingId ?? makeId('temp-yb');
+    const previousYearbooks = archive.yearbooks;
+    const localCoverUrl = coverSelection?.removed
+      ? null
+      : coverSelection?.previewUrl ?? payload.cover_photo_url ?? undefined;
+
+    // 1. Instant Optimistic UI: close modal & update catalog immediately (<50ms)
+    setYearbookModalState({ open: false, editing: null });
+    setArchive((prev) => ({
+      ...prev,
+      yearbooks: existingId
+        ? prev.yearbooks.map((y) =>
+            y.id === existingId
+              ? {
+                  ...y,
+                  ...payload,
+                  cover_photo_url:
+                    localCoverUrl !== undefined ? localCoverUrl : y.cover_photo_url ?? null,
+                  updated_at: nowIso,
+                }
+              : y
+          )
+        : [
+            {
+              id: tempId,
+              ...payload,
+              cover_photo_url: localCoverUrl ?? null,
+              created_at: nowIso,
+            },
+            ...prev.yearbooks,
+          ],
+      auditLogs: appendAuditLog(
+        prev.auditLogs,
+        `${existingId ? 'Updated' : 'Created'} Yearbook "${payload.title}" (${payload.status}).`,
+        'Yearbook'
+      ),
+    }));
+
+    if (!auth.isConnected) {
+      addToast('Yearbook Saved', `${payload.title} (${payload.status}).`, 'success');
       return;
     }
 
+    // 2. Silent background persistence + cover upload (swap tempId -> real DB record, or rollback)
+    try {
+      let saved = await saveYearbookInDb(payload, existingId, actorName);
+      if (coverSelection?.blob) {
+        const signedCoverUrl = await uploadPublicationCoverInDb(
+          'yearbooks',
+          saved.id,
+          coverSelection.blob,
+          actorName
+        );
+        saved = { ...saved, cover_photo_url: signedCoverUrl };
+      }
+      setArchive((prev) => ({
+        ...prev,
+        yearbooks: prev.yearbooks.map((y) => (y.id === tempId ? saved : y)),
+      }));
+    } catch (err) {
+      setArchive((prev) => ({ ...prev, yearbooks: previousYearbooks }));
+      addToast(
+        'Yearbook Save Failed — Reverted',
+        err instanceof Error ? err.message : 'Unable to save yearbook to Supabase.',
+        'error'
+      );
+    }
+  };
+
+  const handleSchoolPaperSubmit = async (
+    payload: CreateSchoolPaperPayload,
+    existingId?: string,
+    coverSelection?: CoverPhotoSelection
+  ) => {
     const nowIso = new Date().toISOString();
-    setArchive((prev) => {
-      const nextPapers: SchoolPaperDTO[] = existingId
+    const tempId = existingId ?? makeId('temp-sp');
+    const previousPapers = archive.schoolPapers;
+    const localCoverUrl = coverSelection?.removed
+      ? null
+      : coverSelection?.previewUrl ?? payload.cover_photo_url ?? undefined;
+
+    // 1. Instant Optimistic UI: close modal & update catalog immediately (<50ms)
+    setPaperModalState({ open: false, editing: null });
+    setArchive((prev) => ({
+      ...prev,
+      schoolPapers: existingId
         ? prev.schoolPapers.map((p) =>
             p.id === existingId
-              ? { ...p, ...payload, release_date: payload.release_date ?? null, updated_at: nowIso }
+              ? {
+                  ...p,
+                  ...payload,
+                  release_date: payload.release_date ?? null,
+                  cover_photo_url:
+                    localCoverUrl !== undefined ? localCoverUrl : p.cover_photo_url ?? null,
+                  updated_at: nowIso,
+                }
               : p
           )
         : [
             {
-              id: makeId('sp'),
+              id: tempId,
               ...payload,
               release_date: payload.release_date ?? null,
+              cover_photo_url: localCoverUrl ?? null,
               created_at: nowIso,
             },
             ...prev.schoolPapers,
-          ];
+          ],
+      auditLogs: appendAuditLog(
+        prev.auditLogs,
+        `${existingId ? 'Updated' : 'Logged'} ${payload.category} "${payload.title}" (${payload.volume_issue}).`,
+        'School Paper'
+      ),
+    }));
 
-      return {
-        ...prev,
-        schoolPapers: nextPapers,
-        auditLogs: appendAuditLog(
-          prev.auditLogs,
-          `${existingId ? 'Updated' : 'Logged'} ${payload.category} "${payload.title}" (${payload.volume_issue}).`,
-          'School Paper'
-        ),
-      };
-    });
-    setPaperModalState({ open: false, editing: null });
-    addToast('Periodical Saved', `${payload.volume_issue} — ${payload.title}.`, 'success');
-  };
-
-  const handleBoardSubmit = async (payload: CreateBoardMemberPayload, existingId?: string) => {
-    if (auth.isConnected) {
-      try {
-        const saved = await saveBoardMemberInDb(payload, existingId, actorName);
-        setArchive((prev) => ({
-          ...prev,
-          boardMembers: existingId
-            ? prev.boardMembers.map((m) => (m.id === existingId ? saved : m))
-            : [saved, ...prev.boardMembers],
-          auditLogs: appendAuditLog(
-            prev.auditLogs,
-            `${existingId ? 'Updated RBAC permissions for' : 'Assigned'} ${saved.full_name} (${saved.role}).`,
-            'RBAC'
-          ),
-        }));
-        setBoardModalState({ open: false, editing: null });
-        addToast('Masthead Updated', `${saved.full_name} (${saved.role}).`, 'success');
-      } catch (err) {
-        addToast(
-          'Masthead Save Failed',
-          err instanceof Error ? err.message : 'Unable to save board member in Supabase.',
-          'error'
-        );
-      }
+    if (!auth.isConnected) {
+      addToast('Periodical Saved', `${payload.volume_issue} — ${payload.title}.`, 'success');
       return;
     }
 
-    setArchive((prev) => {
-      const nextMembers: EditorialBoardDTO[] = existingId
-        ? prev.boardMembers.map((m) => (m.id === existingId ? { ...m, ...payload } : m))
-        : [{ id: makeId('eb'), ...payload }, ...prev.boardMembers];
-
-      return {
+    // 2. Silent background persistence + cover upload (swap tempId -> real DB record, or rollback)
+    try {
+      let saved = await saveSchoolPaperInDb(payload, existingId, actorName);
+      if (coverSelection?.blob) {
+        const signedCoverUrl = await uploadPublicationCoverInDb(
+          'school-papers',
+          saved.id,
+          coverSelection.blob,
+          actorName
+        );
+        saved = { ...saved, cover_photo_url: signedCoverUrl };
+      }
+      setArchive((prev) => ({
         ...prev,
-        boardMembers: nextMembers,
-        auditLogs: appendAuditLog(
-          prev.auditLogs,
-          `${existingId ? 'Updated RBAC permissions for' : 'Assigned'} ${payload.full_name} (${payload.role}).`,
-          'RBAC'
-        ),
-      };
-    });
+        schoolPapers: prev.schoolPapers.map((p) => (p.id === tempId ? saved : p)),
+      }));
+    } catch (err) {
+      setArchive((prev) => ({ ...prev, schoolPapers: previousPapers }));
+      addToast(
+        'Periodical Save Failed — Reverted',
+        err instanceof Error ? err.message : 'Unable to save school paper issue to Supabase.',
+        'error'
+      );
+    }
+  };
+
+  const handleBoardSubmit = async (payload: CreateBoardMemberPayload, existingId?: string) => {
+    const tempId = existingId ?? makeId('temp-eb');
+    const previousMembers = archive.boardMembers;
+
+    // 1. Instant Optimistic UI
     setBoardModalState({ open: false, editing: null });
-    addToast('Masthead Updated', `${payload.full_name} (${payload.role}).`, 'success');
+    setArchive((prev) => ({
+      ...prev,
+      boardMembers: existingId
+        ? prev.boardMembers.map((m) => (m.id === existingId ? { ...m, ...payload } : m))
+        : [{ id: tempId, ...payload }, ...prev.boardMembers],
+      auditLogs: appendAuditLog(
+        prev.auditLogs,
+        `${existingId ? 'Updated RBAC permissions for' : 'Assigned'} ${payload.full_name} (${payload.role}).`,
+        'RBAC'
+      ),
+    }));
+
+    if (!auth.isConnected) {
+      addToast('Masthead Updated', `${payload.full_name} (${payload.role}).`, 'success');
+      return;
+    }
+
+    // 2. Silent background persistence (or rollback)
+    try {
+      const saved = await saveBoardMemberInDb(payload, existingId, actorName);
+      setArchive((prev) => ({
+        ...prev,
+        boardMembers: prev.boardMembers.map((m) => (m.id === tempId ? saved : m)),
+      }));
+    } catch (err) {
+      setArchive((prev) => ({ ...prev, boardMembers: previousMembers }));
+      addToast(
+        'Masthead Save Failed — Reverted',
+        err instanceof Error ? err.message : 'Unable to save board member in Supabase.',
+        'error'
+      );
+    }
   };
 
   const handleToggleMemberStatus = async (member: EditorialBoardDTO) => {
     const nextStatus = member.status === 'Active' ? 'Suspended' : 'Active';
+    const previousMembers = archive.boardMembers;
 
-    if (auth.isConnected) {
-      try {
-        const updated = await toggleBoardMemberStatusInDb(
-          member.id,
-          nextStatus,
-          member.full_name,
-          actorName
-        );
-        setArchive((prev) => ({
-          ...prev,
-          boardMembers: prev.boardMembers.map((m) => (m.id === member.id ? updated : m)),
-          auditLogs: appendAuditLog(
-            prev.auditLogs,
-            `Set Editorial Board status for ${member.full_name} to ${nextStatus}.`,
-            'RBAC'
-          ),
-        }));
-        addToast(
-          'Account Status Changed',
-          `${member.full_name} is now ${nextStatus}.`,
-          nextStatus === 'Active' ? 'success' : 'info'
-        );
-      } catch (err) {
-        addToast(
-          'Status Update Failed',
-          err instanceof Error ? err.message : 'Unable to update member status in Supabase.',
-          'error'
-        );
-      }
-      return;
-    }
-
+    // 1. Instant Optimistic UI
     setArchive((prev) => ({
       ...prev,
       boardMembers: prev.boardMembers.map((m) =>
@@ -1289,37 +1502,35 @@ export function App() {
         'RBAC'
       ),
     }));
-    addToast(
-      'Account Status Changed',
-      `${member.full_name} is now ${nextStatus}.`,
-      nextStatus === 'Active' ? 'success' : 'info'
-    );
+
+    if (!auth.isConnected) return;
+
+    // 2. Silent background persistence (or rollback)
+    try {
+      const updated = await toggleBoardMemberStatusInDb(
+        member.id,
+        nextStatus,
+        member.full_name,
+        actorName
+      );
+      setArchive((prev) => ({
+        ...prev,
+        boardMembers: prev.boardMembers.map((m) => (m.id === member.id ? updated : m)),
+      }));
+    } catch (err) {
+      setArchive((prev) => ({ ...prev, boardMembers: previousMembers }));
+      addToast(
+        'Status Update Failed — Reverted',
+        err instanceof Error ? err.message : 'Unable to update member status in Supabase.',
+        'error'
+      );
+    }
   };
 
   const handleDeleteBoardMember = async (member: EditorialBoardDTO) => {
-    if (auth.isConnected) {
-      try {
-        await deleteBoardMemberInDb(member.id, member.full_name, actorName);
-        setArchive((prev) => ({
-          ...prev,
-          boardMembers: prev.boardMembers.filter((m) => m.id !== member.id),
-          auditLogs: appendAuditLog(
-            prev.auditLogs,
-            `Removed ${member.full_name} from Editorial Board.`,
-            'RBAC'
-          ),
-        }));
-        addToast('Staff Removed', `${member.full_name} was removed from Supabase.`, 'info');
-      } catch (err) {
-        addToast(
-          'Remove Failed',
-          err instanceof Error ? err.message : 'Unable to remove board member from Supabase.',
-          'error'
-        );
-      }
-      return;
-    }
+    const previousMembers = archive.boardMembers;
 
+    // 1. Instant Optimistic UI
     setArchive((prev) => ({
       ...prev,
       boardMembers: prev.boardMembers.filter((m) => m.id !== member.id),
@@ -1329,7 +1540,20 @@ export function App() {
         'RBAC'
       ),
     }));
-    addToast('Staff Removed', `${member.full_name} was removed from Editorial Board.`, 'info');
+
+    if (!auth.isConnected) return;
+
+    // 2. Silent background delete (or restore snapshot on failure)
+    try {
+      await deleteBoardMemberInDb(member.id, member.full_name, actorName);
+    } catch (err) {
+      setArchive((prev) => ({ ...prev, boardMembers: previousMembers }));
+      addToast(
+        'Remove Failed — Reverted',
+        err instanceof Error ? err.message : 'Unable to remove board member from Supabase.',
+        'error'
+      );
+    }
   };
 
   const handleToggleVerifyGraduate = async (
@@ -1347,122 +1571,66 @@ export function App() {
       return;
     }
 
-    if (auth.isConnected) {
-      try {
-        const updatedRecord = await verifyAcademicRecordInDb(
-          student.id,
-          record.id,
-          nextVerified,
-          fullName,
-          actorName
-        );
-        setArchive((prev) => ({
-          ...prev,
-          students: prev.students.map((st) =>
-            st.id === student.id
-              ? {
-                  ...st,
-                  records: st.records.map((rec) =>
-                    rec.id === record.id
-                      ? {
-                          ...rec,
-                          is_verified: updatedRecord.is_verified,
-                          verified_at: updatedRecord.verified_at,
-                        }
-                      : rec
-                  ),
-                }
-              : st
-          ),
-          auditLogs: appendAuditLog(
-            prev.auditLogs,
-            `${nextVerified ? 'Verified' : 'Unverified'} graduate record for ${fullName} (${record.department}).`,
-            'Student Record'
-          ),
-        }));
-        setStudentInfoTarget((prev) =>
-          prev && prev.record.id === record.id
-            ? {
-                student: {
-                  ...prev.student,
-                  records: prev.student.records.map((rec) =>
-                    rec.id === record.id
-                      ? {
-                          ...rec,
-                          is_verified: updatedRecord.is_verified,
-                          verified_at: updatedRecord.verified_at,
-                        }
-                      : rec
-                  ),
-                },
-                record: {
-                  ...prev.record,
-                  is_verified: updatedRecord.is_verified,
-                  verified_at: updatedRecord.verified_at,
-                },
-              }
-            : prev
-        );
-        addToast(
-          nextVerified ? 'Graduate Verified' : 'Verification Revoked',
-          nextVerified
-            ? `${fullName} is now published in the Alumni Archive.`
-            : `${fullName} was removed from the Alumni Archive.`,
-          nextVerified ? 'success' : 'info'
-        );
-      } catch (err) {
-        addToast(
-          'Verification Failed',
-          err instanceof Error ? err.message : 'Unable to update verification status.',
-          'error'
-        );
-      }
-      return;
-    }
+    const prevVerified = record.is_verified ?? false;
+    const prevVerifiedAt = record.verified_at ?? null;
+    const optimisticVerifiedAt = nextVerified ? new Date().toISOString() : null;
 
-    const verifiedAt = nextVerified ? new Date().toISOString() : null;
-    setArchive((prev) => ({
-      ...prev,
-      students: prev.students.map((st) =>
-        st.id === student.id
+    const applyVerifyState = (isVer: boolean, verAt: string | null) => {
+      setArchive((prev) => ({
+        ...prev,
+        students: prev.students.map((st) =>
+          st.id === student.id
+            ? {
+                ...st,
+                records: st.records.map((rec) =>
+                  rec.id === record.id
+                    ? { ...rec, is_verified: isVer, verified_at: verAt }
+                    : rec
+                ),
+              }
+            : st
+        ),
+      }));
+      setStudentInfoTarget((prev) =>
+        prev && prev.record.id === record.id
           ? {
-              ...st,
-              records: st.records.map((rec) =>
-                rec.id === record.id
-                  ? { ...rec, is_verified: nextVerified, verified_at: verifiedAt }
-                  : rec
-              ),
+              student: {
+                ...prev.student,
+                records: prev.student.records.map((rec) =>
+                  rec.id === record.id
+                    ? { ...rec, is_verified: isVer, verified_at: verAt }
+                    : rec
+                ),
+              },
+              record: { ...prev.record, is_verified: isVer, verified_at: verAt },
             }
-          : st
-      ),
-      auditLogs: appendAuditLog(
-        prev.auditLogs,
-        `${nextVerified ? 'Verified' : 'Unverified'} graduate record for ${fullName} (${record.department}).`,
-        'Student Record'
-      ),
-    }));
-    setStudentInfoTarget((prev) =>
-      prev && prev.record.id === record.id
-        ? {
-            student: {
-              ...prev.student,
-              records: prev.student.records.map((rec) =>
-                rec.id === record.id
-                  ? { ...rec, is_verified: nextVerified, verified_at: verifiedAt }
-                  : rec
-              ),
-            },
-            record: { ...prev.record, is_verified: nextVerified, verified_at: verifiedAt },
-          }
-        : prev
-    );
-    addToast(
-      nextVerified ? 'Graduate Verified' : 'Verification Revoked',
-      nextVerified
-        ? `${fullName} is now published in the Alumni Archive.`
-        : `${fullName} was removed from the Alumni Archive.`,
-      nextVerified ? 'success' : 'info'
-    );
+          : prev
+      );
+    };
+
+    // 1. Instant Optimistic UI
+    applyVerifyState(nextVerified, optimisticVerifiedAt);
+
+    if (!auth.isConnected) return;
+
+    // 2. Silent background persistence (or rollback)
+    try {
+      const updatedRecord = await verifyAcademicRecordInDb(
+        student.id,
+        record.id,
+        nextVerified,
+        fullName,
+        actorName
+      );
+      applyVerifyState(Boolean(updatedRecord.is_verified), updatedRecord.verified_at ?? null);
+    } catch (err) {
+      applyVerifyState(prevVerified, prevVerifiedAt);
+      addToast(
+        'Verification Failed — Reverted',
+        err instanceof Error ? err.message : 'Unable to update verification status.',
+        'error'
+      );
+    }
   };
 
   const verifiedAlumniCount = useMemo(
@@ -1546,109 +1714,158 @@ export function App() {
     };
   }, [auth.isConnected]);
 
-  const handleApproveClaim = async (payload: CreateClaimPayload) => {
-    const claimsYearbook = payload.item_type === 'yearbook' || payload.item_type === 'both';
-    const claimsPapers = payload.item_type === 'school_papers' || payload.item_type === 'both';
-    const nowIso = new Date().toISOString();
+  const handleApproveClaim = useCallback(
+    async (payload: CreateClaimPayload) => {
+      const claimsYearbook = payload.item_type === 'yearbook' || payload.item_type === 'both';
+      const claimsPapers = payload.item_type === 'school_papers' || payload.item_type === 'both';
+      const nowIso = new Date().toISOString();
+      const optimisticId = makeId('clm-opt');
 
-    if (auth.isConnected) {
-      const savedLog = await createClaimInDb(payload);
-      setClaimingLogs((prev) => [savedLog, ...prev]);
+      const optimisticLog: ClaimingLogDTO = {
+        id: optimisticId,
+        student_id: payload.student_id,
+        record_id: payload.record_id ?? null,
+        institutional_student_id: payload.institutional_student_id,
+        student_full_name: payload.student_full_name,
+        department: payload.department,
+        course_or_strand: payload.course_or_strand ?? null,
+        school_year: payload.school_year ?? null,
+        item_type: payload.item_type,
+        verification_method: payload.verification_method,
+        approved_by_staff_id: payload.approved_by_staff_id ?? null,
+        approved_by_name: payload.approved_by_name,
+        remarks: payload.remarks ?? null,
+        claimed_at: nowIso,
+      };
+
+      // Capture previous student snapshot for instant rollback if persistence fails
+      let previousStudentSnapshot: StudentWithRecordsDTO | null = null;
+
+      // 1. Optimistic UI update: mark claimed & prepend log immediately (<16ms)
+      setClaimingLogs((prev) => [optimisticLog, ...prev]);
       setArchive((prev) => ({
         ...prev,
-        students: prev.students.map((st) =>
-          st.id === payload.student_id
-            ? {
-                ...st,
-                yearbook_claimed: claimsYearbook ? true : st.yearbook_claimed,
-                school_papers_claimed: claimsPapers ? true : st.school_papers_claimed,
-                records: st.records.map((rec) =>
-                  rec.id === payload.record_id
-                    ? {
-                        ...rec,
-                        yearbook_claimed: claimsYearbook ? true : rec.yearbook_claimed,
-                        yearbook_claimed_at: claimsYearbook
-                          ? savedLog.claimed_at
-                          : rec.yearbook_claimed_at,
-                        school_papers_claimed: claimsPapers ? true : rec.school_papers_claimed,
-                        school_papers_claimed_at: claimsPapers
-                          ? savedLog.claimed_at
-                          : rec.school_papers_claimed_at,
-                      }
-                    : rec
-                ),
-              }
-            : st
-        ),
+        students: prev.students.map((st) => {
+          if (st.id !== payload.student_id) return st;
+          previousStudentSnapshot = st;
+          return {
+            ...st,
+            yearbook_claimed: claimsYearbook ? true : st.yearbook_claimed,
+            school_papers_claimed: claimsPapers ? true : st.school_papers_claimed,
+            records: st.records.map((rec) =>
+              rec.id === payload.record_id
+                ? {
+                    ...rec,
+                    yearbook_claimed: claimsYearbook ? true : rec.yearbook_claimed,
+                    yearbook_claimed_at: claimsYearbook ? nowIso : rec.yearbook_claimed_at,
+                    school_papers_claimed: claimsPapers ? true : rec.school_papers_claimed,
+                    school_papers_claimed_at: claimsPapers ? nowIso : rec.school_papers_claimed_at,
+                  }
+                : rec
+            ),
+          };
+        }),
       }));
-      addToast(
-        'Claim Approved & Logged',
-        `Recorded release for ${payload.student_full_name}.`,
-        'success'
-      );
-      return;
-    }
 
-    const localLog: ClaimingLogDTO = {
-      id: makeId('clm'),
-      student_id: payload.student_id,
-      record_id: payload.record_id ?? null,
-      institutional_student_id: payload.institutional_student_id,
-      student_full_name: payload.student_full_name,
-      department: payload.department,
-      course_or_strand: payload.course_or_strand ?? null,
-      school_year: payload.school_year ?? null,
-      item_type: payload.item_type,
-      verification_method: payload.verification_method,
-      approved_by_staff_id: payload.approved_by_staff_id ?? null,
-      approved_by_name: payload.approved_by_name,
-      remarks: payload.remarks ?? null,
-      claimed_at: nowIso,
-    };
-    setClaimingLogs((prev) => [localLog, ...prev]);
-    setArchive((prev) => ({
-      ...prev,
-      students: prev.students.map((st) =>
-        st.id === payload.student_id
-          ? {
-              ...st,
-              yearbook_claimed: claimsYearbook ? true : st.yearbook_claimed,
-              school_papers_claimed: claimsPapers ? true : st.school_papers_claimed,
-              records: st.records.map((rec) =>
-                rec.id === payload.record_id
-                  ? {
-                      ...rec,
-                      yearbook_claimed: claimsYearbook ? true : rec.yearbook_claimed,
-                      yearbook_claimed_at: claimsYearbook ? nowIso : rec.yearbook_claimed_at,
-                      school_papers_claimed: claimsPapers ? true : rec.school_papers_claimed,
-                      school_papers_claimed_at: claimsPapers
-                        ? nowIso
-                        : rec.school_papers_claimed_at,
-                    }
-                  : rec
-              ),
-            }
-          : st
-      ),
-    }));
-    addToast(
-      'Claim Approved & Logged',
-      `Recorded release for ${payload.student_full_name}.`,
-      'success'
-    );
-  };
+      if (!auth.isConnected) {
+        addToast(
+          'Claim Approved & Logged',
+          `Recorded release for ${payload.student_full_name}.`,
+          'success'
+        );
+        return;
+      }
+
+      // 2. Persist to Supabase in background and reconcile (or rollback on error)
+      try {
+        const savedLog = await createClaimInDb(payload);
+        setClaimingLogs((prev) => {
+          const withoutOptimistic = prev.filter((item) => item.id !== optimisticId);
+          if (withoutOptimistic.some((item) => item.id === savedLog.id)) {
+            return withoutOptimistic;
+          }
+          return [savedLog, ...withoutOptimistic];
+        });
+        setArchive((prev) => ({
+          ...prev,
+          students: prev.students.map((st) =>
+            st.id === payload.student_id
+              ? {
+                  ...st,
+                  records: st.records.map((rec) =>
+                    rec.id === payload.record_id
+                      ? {
+                          ...rec,
+                          yearbook_claimed_at: claimsYearbook
+                            ? savedLog.claimed_at
+                            : rec.yearbook_claimed_at,
+                          school_papers_claimed_at: claimsPapers
+                            ? savedLog.claimed_at
+                            : rec.school_papers_claimed_at,
+                        }
+                      : rec
+                  ),
+                }
+              : st
+          ),
+        }));
+        addToast(
+          'Claim Approved & Logged',
+          `Recorded release for ${payload.student_full_name}.`,
+          'success'
+        );
+      } catch (err) {
+        // Rollback optimistic state cleanly
+        setClaimingLogs((prev) => prev.filter((item) => item.id !== optimisticId));
+        if (previousStudentSnapshot) {
+          const rollbackStudent = previousStudentSnapshot;
+          setArchive((prev) => ({
+            ...prev,
+            students: prev.students.map((st) =>
+              st.id === payload.student_id ? rollbackStudent : st
+            ),
+          }));
+        }
+        addToast(
+          'Claim Failed — Rolled Back',
+          err instanceof Error ? err.message : 'Unable to save claim transaction.',
+          'error'
+        );
+        throw err;
+      }
+    },
+    [auth.isConnected, addToast]
+  );
 
   const handleBindStudentRfid = async (studentId: string, rfidUid: string) => {
-    if (auth.isConnected) {
-      await bindStudentRfidInDb(studentId, rfidUid);
-    }
+    const prevRfid = archive.students.find((s) => s.id === studentId)?.rfid_uid ?? null;
+
+    // 1. Instant Optimistic UI
     setArchive((prev) => ({
       ...prev,
       students: prev.students.map((st) =>
         st.id === studentId ? { ...st, rfid_uid: rfidUid } : st
       ),
     }));
-    addToast('RFID Linked', `Linked RFID card ${rfidUid} to student profile.`, 'success');
+
+    if (!auth.isConnected) return;
+
+    // 2. Silent background persistence (or rollback)
+    try {
+      await bindStudentRfidInDb(studentId, rfidUid);
+    } catch (err) {
+      setArchive((prev) => ({
+        ...prev,
+        students: prev.students.map((st) =>
+          st.id === studentId ? { ...st, rfid_uid: prevRfid } : st
+        ),
+      }));
+      addToast(
+        'RFID Link Failed — Reverted',
+        err instanceof Error ? err.message : 'Unable to link RFID card.',
+        'error'
+      );
+    }
   };
 
   if (!auth.isAuthReady) {
@@ -1718,18 +1935,15 @@ export function App() {
           actorName={actorName}
           actorRole={actorRole}
           actorInitials={actorInitials}
+          actorAvatarUrl={auth.userAvatarUrl}
           userEmail={auth.userEmail}
+          boardMembers={archive.boardMembers}
+          isSuperAdmin={isSuperAdmin}
           isSupabaseConnected={auth.isConnected}
-          isSyncing={isSyncingArchive}
-          onRefreshArchive={() => void refreshLiveArchive(true)}
           onSignOut={() => void auth.signOut()}
-          onExportCompleteCsv={() => setCsvExportModalOpen(true)}
         >
           <AnimatePresence mode="wait">
-            {isHydrating ||
-            (isSyncingArchive &&
-              archive.students.length === 0 &&
-              archive.boardMembers.length === 0) ? (
+            {isHydrating ? (
               <motion.div
                 key={`skeleton-${activeModule}-${dashboardSyFilter}`}
                 initial={{ opacity: 0.4 }}
@@ -1831,7 +2045,7 @@ export function App() {
                   />
                 )}
 
-                {activeModule === 'editorial-board' && (
+                {activeModule === 'editorial-board' && isSuperAdmin && (
                   <EditorialBoardView
                     boardMembers={archive.boardMembers}
                     currentUserEmail={auth.userEmail}
@@ -1918,9 +2132,38 @@ export function App() {
 
         <ToastBanner toasts={toasts} onDismiss={dismissToast} />
         <LoginSuccessBurst
-          open={loginSuccessBurstOpen}
+          open={loginSuccessBurstOpen && !onboardingModalOpen}
           userName={actorName}
           onClose={() => setLoginSuccessBurstOpen(false)}
+        />
+        <RoleOnboardingModal
+          open={onboardingModalOpen}
+          userId={auth.user?.id ?? null}
+          userName={actorName}
+          authProvider={auth.authProvider}
+          initialAvatarUrl={auth.userAvatarUrl}
+          onComplete={(claimedRole, updatedMember, finalAvatarUrl) => {
+            setOnboardingModalOpen(false);
+            if (updatedMember) {
+              const mergedMember: EditorialBoardDTO = {
+                ...updatedMember,
+                avatar_url: finalAvatarUrl ?? updatedMember.avatar_url ?? null,
+              };
+              setArchive((prev) => ({
+                ...prev,
+                boardMembers: prev.boardMembers.map((m) =>
+                  m.id === mergedMember.id ? mergedMember : m
+                ),
+              }));
+            } else {
+              void refreshLiveArchive();
+            }
+            addToast(
+              'Welcome to NORMI Publication',
+              `Your profile and role as ${claimedRole.role_name} are ready.`,
+              'success'
+            );
+          }}
         />
       </LayoutGroup>
     </MotionConfig>

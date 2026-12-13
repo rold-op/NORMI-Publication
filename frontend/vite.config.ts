@@ -9,6 +9,9 @@ export default defineConfig({
       '@api': path.resolve(__dirname, '../api'),
     },
   },
+  build: {
+    sourcemap: false,
+  },
   server: {
     port: 5173,
     fs: {

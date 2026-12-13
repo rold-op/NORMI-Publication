@@ -7,13 +7,18 @@ import {
   type YearbookDTO,
   type YearbookStatus,
 } from '@api/contracts/yearbooks.contract';
+import { CoverPhotoPicker, type CoverPhotoSelection } from '../common/CoverPhotoPicker';
 import { HoverDropdown } from '../common/HoverDropdown';
 
 interface YearbookModalProps {
   editing: YearbookDTO | null;
   open: boolean;
   onClose: () => void;
-  onSubmit: (payload: CreateYearbookPayload, existingId?: string) => void;
+  onSubmit: (
+    payload: CreateYearbookPayload,
+    existingId?: string,
+    coverSelection?: CoverPhotoSelection
+  ) => void;
 }
 
 export function YearbookModal({ editing, open, onClose, onSubmit }: YearbookModalProps) {
@@ -24,6 +29,11 @@ export function YearbookModal({ editing, open, onClose, onSubmit }: YearbookModa
   const [status, setStatus] = useState<YearbookStatus>('Drafting');
   const [pages, setPages] = useState('240');
   const [editorInChief, setEditorInChief] = useState('');
+  const [coverSelection, setCoverSelection] = useState<CoverPhotoSelection>({
+    blob: null,
+    previewUrl: null,
+    removed: false,
+  });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -37,6 +47,11 @@ export function YearbookModal({ editing, open, onClose, onSubmit }: YearbookModa
       setStatus(editing.status);
       setPages(String(editing.pages));
       setEditorInChief(editing.editor_in_chief);
+      setCoverSelection({
+        blob: null,
+        previewUrl: editing.cover_photo_url ?? null,
+        removed: false,
+      });
     } else {
       setSchoolYear('2025-2026');
       setTitle('');
@@ -45,6 +60,11 @@ export function YearbookModal({ editing, open, onClose, onSubmit }: YearbookModa
       setStatus('Drafting');
       setPages('240');
       setEditorInChief('');
+      setCoverSelection({
+        blob: null,
+        previewUrl: null,
+        removed: false,
+      });
     }
   }, [editing, open]);
 
@@ -75,8 +95,10 @@ export function YearbookModal({ editing, open, onClose, onSubmit }: YearbookModa
         status,
         pages: pageNum,
         editor_in_chief: editorInChief.trim(),
+        ...(coverSelection.removed ? { cover_photo_url: null } : {}),
       },
-      editing?.id
+      editing?.id,
+      coverSelection
     );
   };
 
@@ -179,6 +201,12 @@ export function YearbookModal({ editing, open, onClose, onSubmit }: YearbookModa
               />
             </div>
           </div>
+
+          <CoverPhotoPicker
+            initialCoverUrl={editing?.cover_photo_url ?? null}
+            label="Yearbook Cover Photo (Optional)"
+            onChange={setCoverSelection}
+          />
 
           <div className="flex items-center justify-end gap-2.5 border-t border-hairline pt-4">
             <button

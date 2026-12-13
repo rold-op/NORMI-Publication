@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   BookStack,
   CheckCircle,
@@ -71,7 +72,9 @@ export function ClaimingView({
   onErrorToast,
 }: ClaimingViewProps) {
   const [manualQuery, setManualQuery] = useState('');
+  const [debouncedManualQuery, setDebouncedManualQuery] = useState('');
   const [manualDropdownOpen, setManualDropdownOpen] = useState(false);
+  const [manualActiveIndex, setManualActiveIndex] = useState(-1);
   const [lastScannedUid, setLastScannedUid] = useState<string | null>(null);
   const [isRfidArmed, setIsRfidArmed] = useState(true);
   const [approvalTarget, setApprovalTarget] = useState<ClaimApprovalTarget | null>(null);
@@ -84,8 +87,17 @@ export function ClaimingView({
   const [logSyFilter, setLogSyFilter] = useState('ALL');
 
   const manualBoxRef = useRef<HTMLDivElement>(null);
+  const logsScrollRef = useRef<HTMLDivElement>(null);
   const rfidBufferRef = useRef('');
   const rfidLastKeyTimeRef = useRef(0);
+
+  // 300ms debounce on manual lookup query to avoid scanning 5,000 students per keystroke
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedManualQuery(manualQuery);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [manualQuery]);
 
   // Lookup student by RFID UID (or fallback Student ID match if RFID tag stores Student ID)
   const handleRfidScan = useCallback(
@@ -208,9 +220,9 @@ export function ClaimingView({
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [manualDropdownOpen]);
 
-  // Manual student search matches (top 8 for crisp, fast lookup)
+  // Manual student search matches (top 8 for crisp, fast lookup — debounced 300ms)
   const manualMatches = useMemo(() => {
-    const q = manualQuery.trim().toLowerCase();
+    const q = debouncedManualQuery.trim().toLowerCase();
     if (q.length < 2) return [];
     const results: Array<{ student: StudentWithRecordsDTO; record: AcademicRecordDTO; fullName: string }> = [];
     for (const student of students) {
@@ -229,7 +241,7 @@ export function ClaimingView({
       }
     }
     return results;
-  }, [students, manualQuery]);
+  }, [students, debouncedManualQuery]);
 
   // Live Summary Counters
   const summaryStats = useMemo(() => {
@@ -287,6 +299,36 @@ export function ClaimingView({
     logItemFilter !== 'ALL' ||
     logDeptFilter !== 'ALL' ||
     logSyFilter !== 'ALL';
+
+  // Virtualize Claiming Logs table whenever > 50 rows are displayed
+  const shouldVirtualizeLogs = filteredLogs.length > 50;
+  const logVirtualizer = useVirtualizer({
+    count: shouldVirtualizeLogs ? filteredLogs.length : 0,
+    getScrollElement: () => logsScrollRef.current,
+    estimateSize: () => 62,
+    overscan: 8,
+  });
+  const virtualLogItems = shouldVirtualizeLogs ? logVirtualizer.getVirtualItems() : [];
+  const logPaddingTop = virtualLogItems.length > 0 ? virtualLogItems[0].start : 0;
+  const logPaddingBottom =
+    virtualLogItems.length > 0
+      ? logVirtualizer.getTotalSize() - virtualLogItems[virtualLogItems.length - 1].end
+      : 0;
+
+  const handleManualSelect = useCallback(
+    (student: StudentWithRecordsDTO, record: AcademicRecordDTO) => {
+      setManualDropdownOpen(false);
+      setManualActiveIndex(-1);
+      setManualQuery('');
+      setDebouncedManualQuery('');
+      setApprovalTarget({
+        student,
+        record,
+        verificationMethod: 'manual_search',
+      });
+    },
+    []
+  );
 
   const handleCloseApprovalModal = () => {
     setApprovalTarget(null);
@@ -412,13 +454,36 @@ export function ClaimingView({
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-secondary" />
             <input
               type="text"
+              role="combobox"
+              aria-expanded={manualDropdownOpen && manualMatches.length > 0}
+              aria-autocomplete="list"
               value={manualQuery}
               onFocus={() => setManualDropdownOpen(true)}
               onChange={(e) => {
                 setManualQuery(e.target.value);
                 setManualDropdownOpen(true);
+                setManualActiveIndex(-1);
               }}
-              placeholder="No RFID card? Search student by Full Name or 10-digit Student ID..."
+              onKeyDown={(e) => {
+                if (!manualDropdownOpen || manualMatches.length === 0) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setManualActiveIndex((prev) => (prev + 1) % manualMatches.length);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setManualActiveIndex((prev) =>
+                    prev <= 0 ? manualMatches.length - 1 : prev - 1
+                  );
+                } else if (e.key === 'Enter' && manualActiveIndex >= 0) {
+                  e.preventDefault();
+                  const chosen = manualMatches[manualActiveIndex];
+                  if (chosen) handleManualSelect(chosen.student, chosen.record);
+                } else if (e.key === 'Escape') {
+                  setManualDropdownOpen(false);
+                  setManualActiveIndex(-1);
+                }
+              }}
+              placeholder="No RFID card? Search student by Full Name, 10-digit ID, or RFID..."
               className="h-[46px] w-full rounded-xl bg-[#EDF4EF] pl-10 pr-9 text-[13.5px] font-medium text-ink-primary placeholder:font-normal placeholder:text-ink-secondary focus:bg-[#E4EFE8] focus:outline-none"
             />
             {manualQuery.length > 0 && (
@@ -444,27 +509,24 @@ export function ClaimingView({
                   </p>
                 ) : (
                   <div className="max-h-72 space-y-0.5 overflow-y-auto">
-                    {manualMatches.map(({ student, record, fullName }) => (
+                    {manualMatches.map(({ student, record, fullName }, idx) => (
                       <button
                         key={record.id}
                         type="button"
-                        onClick={() => {
-                          setManualDropdownOpen(false);
-                          setManualQuery('');
-                          setApprovalTarget({
-                            student,
-                            record,
-                            verificationMethod: 'manual_search',
-                          });
-                        }}
-                        className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-[#EDF4EF]"
+                        onMouseEnter={() => setManualActiveIndex(idx)}
+                        onClick={() => handleManualSelect(student, record)}
+                        className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                          idx === manualActiveIndex ? 'bg-brand-soft' : 'hover:bg-[#EDF4EF]'
+                        }`}
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#EDF4EF]">
+                          <div className="flex aspect-[3/4] w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#EDF4EF]">
                             {record.photo_url ? (
                               <img
                                 src={record.photo_url}
                                 alt={fullName}
+                                loading="lazy"
+                                decoding="async"
                                 className="h-full w-full object-cover"
                               />
                             ) : (
@@ -571,9 +633,9 @@ export function ClaimingView({
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        <div ref={logsScrollRef} className="max-h-[540px] overflow-auto">
           <table className="min-w-full border-collapse text-left">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-canvas">
               <tr className="bg-canvas">
                 <th className="typo-meta-header whitespace-nowrap px-4 py-3">Date &amp; Time Claimed</th>
                 <th className="typo-meta-header whitespace-nowrap px-4 py-3">Student ID</th>
@@ -594,65 +656,26 @@ export function ClaimingView({
                       : 'No claiming logs match your active filters.'}
                   </td>
                 </tr>
+              ) : shouldVirtualizeLogs ? (
+                <>
+                  {logPaddingTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={8} style={{ height: `${logPaddingTop}px`, padding: 0 }} />
+                    </tr>
+                  )}
+                  {virtualLogItems.map((virtualRow) => {
+                    const log = filteredLogs[virtualRow.index];
+                    if (!log) return null;
+                    return <ClaimLogRow key={log.id} log={log} />;
+                  })}
+                  {logPaddingBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={8} style={{ height: `${logPaddingBottom}px`, padding: 0 }} />
+                    </tr>
+                  )}
+                </>
               ) : (
-                filteredLogs.map((log) => (
-                  <tr key={log.id} className="transition-colors hover:bg-brand-soft/40">
-                    <td className="tabular-nums whitespace-nowrap px-4 py-3 text-ink-secondary">
-                      {formatLogDateTime(log.claimed_at)}
-                    </td>
-                    <td className="tabular-nums whitespace-nowrap px-4 py-3 font-medium text-ink-primary">
-                      {log.institutional_student_id}
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-ink-primary">
-                      <div>{log.student_full_name}</div>
-                      {log.remarks && (
-                        <p className="mt-0.5 text-[11.5px] font-normal text-ink-secondary">
-                          Note: {log.remarks}
-                        </p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-ink-primary">{log.department}</p>
-                      <p className="text-[12px] text-ink-secondary">
-                        {log.course_or_strand || 'General Curriculum'}
-                      </p>
-                    </td>
-                    <td className="tabular-nums whitespace-nowrap px-4 py-3 text-ink-primary">
-                      {log.school_year ? `SY ${log.school_year}` : '—'}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
-                          log.item_type === 'both'
-                            ? 'bg-brand text-white'
-                            : log.item_type === 'yearbook'
-                              ? 'bg-brand-soft text-brand'
-                              : 'bg-gold-soft text-gold-ink'
-                        }`}
-                      >
-                        {log.item_type === 'both'
-                          ? 'Both'
-                          : log.item_type === 'yearbook'
-                            ? 'Yearbook'
-                            : 'School Papers'}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
-                          log.verification_method === 'rfid_tap'
-                            ? 'bg-[#EDF4EF] text-brand'
-                            : 'bg-[#F3F4F6] text-ink-secondary'
-                        }`}
-                      >
-                        {log.verification_method === 'rfid_tap' ? 'RFID Tap' : 'Manual Name Search'}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-ink-primary">
-                      {log.approved_by_name}
-                    </td>
-                  </tr>
-                ))
+                filteredLogs.map((log) => <ClaimLogRow key={log.id} log={log} />)
               )}
             </tbody>
           </table>
@@ -683,3 +706,62 @@ export function ClaimingView({
     </section>
   );
 }
+
+const ClaimLogRow = memo(function ClaimLogRow({ log }: { log: ClaimingLogDTO }) {
+  return (
+    <tr className="transition-colors hover:bg-brand-soft/40">
+      <td className="tabular-nums whitespace-nowrap px-4 py-3 text-ink-secondary">
+        {formatLogDateTime(log.claimed_at)}
+      </td>
+      <td className="tabular-nums whitespace-nowrap px-4 py-3 font-medium text-ink-primary">
+        {log.institutional_student_id}
+      </td>
+      <td className="px-4 py-3 font-semibold text-ink-primary">
+        <div>{log.student_full_name}</div>
+        {log.remarks && (
+          <p className="mt-0.5 text-[11.5px] font-normal text-ink-secondary">Note: {log.remarks}</p>
+        )}
+      </td>
+      <td className="px-4 py-3">
+        <p className="font-medium text-ink-primary">{log.department}</p>
+        <p className="text-[12px] text-ink-secondary">
+          {log.course_or_strand || 'General Curriculum'}
+        </p>
+      </td>
+      <td className="tabular-nums whitespace-nowrap px-4 py-3 text-ink-primary">
+        {log.school_year ? `SY ${log.school_year}` : '—'}
+      </td>
+      <td className="whitespace-nowrap px-4 py-3">
+        <span
+          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
+            log.item_type === 'both'
+              ? 'bg-brand text-white'
+              : log.item_type === 'yearbook'
+                ? 'bg-brand-soft text-brand'
+                : 'bg-gold-soft text-gold-ink'
+          }`}
+        >
+          {log.item_type === 'both'
+            ? 'Both'
+            : log.item_type === 'yearbook'
+              ? 'Yearbook'
+              : 'School Papers'}
+        </span>
+      </td>
+      <td className="whitespace-nowrap px-4 py-3">
+        <span
+          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
+            log.verification_method === 'rfid_tap'
+              ? 'bg-[#EDF4EF] text-brand'
+              : 'bg-[#F3F4F6] text-ink-secondary'
+          }`}
+        >
+          {log.verification_method === 'rfid_tap' ? 'RFID Tap' : 'Manual Name Search'}
+        </span>
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-ink-primary">
+        {log.approved_by_name}
+      </td>
+    </tr>
+  );
+});

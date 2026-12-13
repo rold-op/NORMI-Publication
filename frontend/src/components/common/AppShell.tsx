@@ -3,18 +3,16 @@ import { motion, useMotionValueEvent, useScroll } from 'framer-motion';
 import {
   BookStack,
   CheckCircle,
-  Download,
   GraduationCap,
   Group,
   JournalPage,
   LogOut,
   Menu,
-  RefreshDouble,
   ShieldCheck,
-  User,
   ViewGrid,
   Xmark,
 } from 'iconoir-react';
+import type { EditorialBoardDTO } from '@api/contracts/editorialBoard.contract';
 import { NorminianPublicationLogo } from '../brand/BrandLogos';
 import {
   EDITORIAL_EASE,
@@ -22,6 +20,8 @@ import {
   ScrollToTopPill,
 } from '../motion/MotionPrimitives';
 import type { ActiveModule } from './Sidebar';
+import { OrganizationalAvatarStack } from './OrganizationalAvatarStack';
+import { ProfileAvatar } from './ProfileAvatar';
 import { UiButton } from './UiButton';
 
 interface AppShellProps {
@@ -48,12 +48,12 @@ interface AppShellProps {
   actorName: string;
   actorRole: string;
   actorInitials: string;
+  actorAvatarUrl?: string | null;
   userEmail?: string | null;
+  boardMembers?: EditorialBoardDTO[];
+  isSuperAdmin?: boolean;
   isSupabaseConnected?: boolean;
-  isSyncing?: boolean;
-  onRefreshArchive?: () => void;
   onSignOut?: () => void;
-  onExportCompleteCsv: () => void;
   children: ReactNode;
 }
 
@@ -93,15 +93,14 @@ export function AppShell({
   activeModule,
   onSelectModule,
   counts,
-  storageStats,
   actorName,
   actorRole,
+  actorAvatarUrl,
   userEmail,
+  boardMembers = [],
+  isSuperAdmin = false,
   isSupabaseConnected,
-  isSyncing,
-  onRefreshArchive,
   onSignOut,
-  onExportCompleteCsv,
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -142,21 +141,11 @@ export function AppShell({
     return null;
   };
 
-  const formattedWeight =
-    storageStats.totalKb >= 1024
-      ? `${(storageStats.totalKb / 1024).toFixed(2)} MB`
-      : `${storageStats.totalKb.toLocaleString()} KB`;
-
-  const quotaPercent = Math.min(
-    100,
-    Math.max(3, (storageStats.totalKb / (storageStats.quotaMb * 1024)) * 100)
-  );
-
   const navContent = (
     <div className="flex h-full flex-col justify-between bg-surface">
       <div className="overflow-y-auto px-3.5 py-5">
         <nav className="space-y-5" aria-label="Primary Editorial Modules">
-          {NAV_GROUPS.map((group) => (
+          {NAV_GROUPS.filter((group) => group.heading !== 'GOVERNANCE' || isSuperAdmin).map((group) => (
             <div key={group.heading}>
               <p className="mb-1.5 px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink-secondary/80">
                 {group.heading}
@@ -225,52 +214,8 @@ export function AppShell({
         </nav>
       </div>
 
-      {/* Bottom Forest-Green Quota & Export Card */}
-      <div className="p-3.5">
-        <div className="rounded-2xl bg-brand p-4 text-white shadow-sm">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="flex items-center gap-1.5 text-[12px] font-semibold text-white">
-              <span>Portrait Storage Quota</span>
-              <span
-                aria-hidden="true"
-                className="inline-block h-2 w-2 shrink-0 rounded-full bg-gold"
-              />
-            </span>
-            <span className="tabular-nums shrink-0 whitespace-nowrap rounded-full bg-white/15 px-2 py-0.5 text-[10.5px] font-semibold text-white">
-              {storageStats.totalPortraits} JPEG
-            </span>
-          </div>
-
-          <p className="mt-1.5 text-[11px] leading-relaxed text-white/80">
-            800×800px max • 80% JPEG compression across 6 graduating tiers.
-          </p>
-
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
-            <div
-              className="h-full rounded-full bg-gold transition-all duration-300"
-              style={{ width: `${quotaPercent}%` }}
-            />
-          </div>
-
-          <div className="mt-2 flex items-center justify-between gap-1.5 text-[10.5px] text-white/85">
-            <span className="shrink-0">Total Portrait Weight</span>
-            <span className="tabular-nums whitespace-nowrap font-semibold text-white">
-              {formattedWeight} / {storageStats.quotaMb.toLocaleString()} MB
-            </span>
-          </div>
-
-          <UiButton
-            variant="surface"
-            size="sm"
-            fullWidth
-            onClick={onExportCompleteCsv}
-            className="mt-3.5 font-semibold"
-          >
-            <Download className="h-3.5 w-3.5 shrink-0" />
-            <span>Export Complete CSV</span>
-          </UiButton>
-        </div>
-      </div>
+      {/* Organizational Member Avatar Stack (replaces Portrait Storage Quota card) */}
+      <OrganizationalAvatarStack members={boardMembers} />
     </div>
   );
 
@@ -328,31 +273,19 @@ export function AppShell({
               onClick={() => setAccountMenuOpen((prev) => !prev)}
               title={`${actorName} — ${actorRole}`}
               aria-label="Open user account menu"
-              className="btn-tactile relative flex h-9 w-9 items-center justify-center rounded-full bg-brand text-white hover:bg-brand-hover"
+              className="btn-tactile rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
             >
-              <User className="h-4 w-4" />
-              {isSupabaseConnected && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[#22C55E] ring-2 ring-surface"
-                />
-              )}
+              <ProfileAvatar
+                src={actorAvatarUrl}
+                name={actorName}
+                size="sm"
+                showOnlineDot={Boolean(isSupabaseConnected)}
+              />
             </button>
 
             {accountMenuOpen && (
               <div className="absolute right-0 top-11 z-50 w-72 rounded-2xl border border-hairline bg-surface p-4 shadow-xl">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-semibold text-brand">
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        isSupabaseConnected ? 'bg-[#16A34A]' : 'bg-gold'
-                      }`}
-                    />
-                    {isSupabaseConnected ? 'Supabase Live' : 'Local Demo'}
-                  </span>
-                </div>
-
-                <div className="mt-3 border-b border-hairline pb-3">
+                <div className="border-b border-hairline pb-3">
                   <p className="truncate text-[14px] font-semibold text-ink-primary">{actorName}</p>
                   <p className="mt-0.5 truncate text-[12px] font-medium text-brand">{actorRole}</p>
                   {userEmail && (
@@ -360,24 +293,8 @@ export function AppShell({
                   )}
                 </div>
 
-                <div className="mt-3 space-y-1.5">
-                  {onRefreshArchive && isSupabaseConnected && (
-                    <UiButton
-                      variant="secondary"
-                      size="sm"
-                      fullWidth
-                      disabled={isSyncing}
-                      onClick={() => {
-                        onRefreshArchive();
-                        setAccountMenuOpen(false);
-                      }}
-                    >
-                      <RefreshDouble className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                      <span>{isSyncing ? 'Syncing Database...' : 'Sync Live Database'}</span>
-                    </UiButton>
-                  )}
-
-                  {onSignOut && isSupabaseConnected && (
+                {onSignOut && isSupabaseConnected && (
+                  <div className="mt-3">
                     <UiButton
                       variant="destructive-soft"
                       size="sm"
@@ -390,8 +307,8 @@ export function AppShell({
                       <LogOut className="h-3.5 w-3.5" />
                       <span>Sign Out</span>
                     </UiButton>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

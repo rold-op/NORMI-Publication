@@ -58,7 +58,7 @@ export const UiButton = forwardRef<HTMLButtonElement, UiButtonProps>(function Ui
     <button
       ref={ref}
       type={type}
-      className={`ui-btn ${VARIANT_CLASS[variant]} ${SIZE_CLASS[size]} ${
+      className={`ui-btn active:scale-[0.98] transition-transform duration-100 ${VARIANT_CLASS[variant]} ${SIZE_CLASS[size]} ${
         fullWidth ? 'w-full' : ''
       } ${className}`.trim()}
       {...rest}

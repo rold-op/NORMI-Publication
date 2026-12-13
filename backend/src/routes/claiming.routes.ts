@@ -1,7 +1,9 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
+import { CLAIMING_LOG_COLUMNS } from '../config/dbColumns';
 import { getSupabaseAdmin } from '../config/supabaseAdmin';
 import { authMiddleware, type AuthenticatedRequest } from '../middleware/authMiddleware';
+import { validateUuidParams } from '../middleware/securityMiddleware';
 import { recordAuditLog } from '../services/auditLog.service';
 
 export const claimingRouter = Router();
@@ -27,14 +29,50 @@ const bindRfidSchema = z.object({
   rfid_uid: z.string().trim().min(3, 'RFID UID must be at least 3 characters').max(64),
 });
 
-claimingRouter.get('/', async (_req: AuthenticatedRequest, res: Response, next) => {
+claimingRouter.get('/', async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase
+    const rawPage = req.query.page ? Number(req.query.page) : null;
+    const rawLimit = req.query.limit ? Number(req.query.limit) : null;
+    const schoolYear = typeof req.query.school_year === 'string' ? req.query.school_year.trim() : '';
+    const department = typeof req.query.department === 'string' ? req.query.department.trim() : '';
+    const itemType = typeof req.query.item_type === 'string' ? req.query.item_type.trim() : '';
+
+    let query = supabase
       .from('claiming_logs')
-      .select('*')
-      .order('claimed_at', { ascending: false })
-      .limit(1000);
+      .select(CLAIMING_LOG_COLUMNS, { count: 'exact' })
+      .order('claimed_at', { ascending: false });
+
+    if (schoolYear && schoolYear !== 'ALL') query = query.eq('school_year', schoolYear);
+    if (department && department !== 'ALL') query = query.eq('department', department);
+    if (itemType && itemType !== 'ALL') query = query.eq('item_type', itemType);
+
+    if (rawPage !== null || rawLimit !== null) {
+      const page = Math.max(1, Number.isFinite(rawPage) && rawPage ? Math.floor(rawPage) : 1);
+      const limit = Math.min(
+        100,
+        Math.max(1, Number.isFinite(rawLimit) && rawLimit ? Math.floor(rawLimit) : 50)
+      );
+      const from = (page - 1) * limit;
+      const to = from + limit - 1;
+      const { data, count, error } = await query.range(from, to);
+
+      if (error) throw new Error(error.message);
+      const total = count ?? (data?.length ?? 0);
+      res.json({
+        logs: data ?? [],
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+          hasMore: from + (data?.length ?? 0) < total,
+        },
+      });
+      return;
+    }
+
+    const { data, error } = await query.limit(1000);
 
     if (error) throw new Error(error.message);
     res.json({ logs: data ?? [] });
@@ -79,55 +117,61 @@ claimingRouter.post('/', async (req: AuthenticatedRequest, res: Response, next) 
         res.status(409).json({ error: 'School Papers have already been claimed for this student record.' });
         return;
       }
+    }
 
-      const recUpdate: Record<string, unknown> = {};
-      if (claimsYearbook) {
-        recUpdate.yearbook_claimed = true;
-        recUpdate.yearbook_claimed_at = nowIso;
-      }
-      if (claimsPapers) {
-        recUpdate.school_papers_claimed = true;
-        recUpdate.school_papers_claimed_at = nowIso;
-      }
-
-      const { error: recUpdateErr } = await supabase
-        .from('student_academic_records')
-        .update(recUpdate)
-        .eq('id', payload.record_id)
-        .eq('student_id', payload.student_id);
-
-      if (recUpdateErr) {
-        res.status(400).json({ error: recUpdateErr.message });
-        return;
-      }
+    const recUpdate: Record<string, unknown> = {};
+    if (claimsYearbook) {
+      recUpdate.yearbook_claimed = true;
+      recUpdate.yearbook_claimed_at = nowIso;
+    }
+    if (claimsPapers) {
+      recUpdate.school_papers_claimed = true;
+      recUpdate.school_papers_claimed_at = nowIso;
     }
 
     const studentUpdate: Record<string, unknown> = {};
     if (claimsYearbook) studentUpdate.yearbook_claimed = true;
     if (claimsPapers) studentUpdate.school_papers_claimed = true;
-    if (Object.keys(studentUpdate).length > 0) {
-      await supabase.from('students').update(studentUpdate).eq('id', payload.student_id);
+
+    // Run independent claim mutations in parallel for instant RFID logging
+    const [recUpdateRes, _studentUpdateRes, logInsertRes] = await Promise.all([
+      payload.record_id && Object.keys(recUpdate).length > 0
+        ? supabase
+            .from('student_academic_records')
+            .update(recUpdate)
+            .eq('id', payload.record_id)
+            .eq('student_id', payload.student_id)
+        : Promise.resolve({ error: null }),
+      Object.keys(studentUpdate).length > 0
+        ? supabase.from('students').update(studentUpdate).eq('id', payload.student_id)
+        : Promise.resolve({ error: null }),
+      supabase
+        .from('claiming_logs')
+        .insert({
+          student_id: payload.student_id,
+          record_id: payload.record_id ?? null,
+          institutional_student_id: payload.institutional_student_id,
+          student_full_name: payload.student_full_name,
+          department: payload.department,
+          course_or_strand: payload.course_or_strand ?? null,
+          school_year: payload.school_year ?? null,
+          item_type: payload.item_type,
+          verification_method: payload.verification_method,
+          approved_by_staff_id: payload.approved_by_staff_id ?? req.boardMember?.id ?? null,
+          approved_by_name: payload.approved_by_name,
+          remarks: payload.remarks || null,
+          claimed_at: nowIso,
+        })
+        .select(CLAIMING_LOG_COLUMNS)
+        .single(),
+    ]);
+
+    if (recUpdateRes.error) {
+      res.status(400).json({ error: recUpdateRes.error.message });
+      return;
     }
 
-    const { data: claimLog, error: logErr } = await supabase
-      .from('claiming_logs')
-      .insert({
-        student_id: payload.student_id,
-        record_id: payload.record_id ?? null,
-        institutional_student_id: payload.institutional_student_id,
-        student_full_name: payload.student_full_name,
-        department: payload.department,
-        course_or_strand: payload.course_or_strand ?? null,
-        school_year: payload.school_year ?? null,
-        item_type: payload.item_type,
-        verification_method: payload.verification_method,
-        approved_by_staff_id: payload.approved_by_staff_id ?? req.boardMember?.id ?? null,
-        approved_by_name: payload.approved_by_name,
-        remarks: payload.remarks || null,
-        claimed_at: nowIso,
-      })
-      .select('*')
-      .single();
+    const { data: claimLog, error: logErr } = logInsertRes;
 
     if (logErr || !claimLog) {
       res.status(400).json({ error: logErr?.message ?? 'Unable to record claim log' });
@@ -156,7 +200,10 @@ claimingRouter.post('/', async (req: AuthenticatedRequest, res: Response, next) 
   }
 });
 
-claimingRouter.patch('/rfid/:studentId', async (req: AuthenticatedRequest, res: Response, next) => {
+claimingRouter.patch(
+  '/rfid/:studentId',
+  validateUuidParams('studentId'),
+  async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const parsed = bindRfidSchema.safeParse(req.body);
     if (!parsed.success) {

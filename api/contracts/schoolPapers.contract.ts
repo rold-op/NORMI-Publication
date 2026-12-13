@@ -30,6 +30,7 @@ export interface SchoolPaperDTO {
   release_date: string | null;
   managing_editor: string;
   status: PaperStatus;
+  cover_photo_url?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -44,6 +45,7 @@ export interface CreateSchoolPaperPayload {
   release_date?: string | null;
   managing_editor: string;
   status: PaperStatus;
+  cover_photo_url?: string | null;
 }
 
 export type UpdateSchoolPaperPayload = Partial<CreateSchoolPaperPayload>;

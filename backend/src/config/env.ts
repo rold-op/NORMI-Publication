@@ -9,6 +9,7 @@ const emptyToUndefined = (val: unknown) =>
   typeof val === 'string' && val.trim() === '' ? undefined : val;
 
 const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
   FRONTEND_ORIGIN: z.string().default('http://localhost:5173'),
   SUPABASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
@@ -30,3 +31,10 @@ export const isSupabaseConfigured = Boolean(
     !env.SUPABASE_SERVICE_ROLE_KEY.startsWith('your-') &&
     !env.SUPABASE_SERVICE_ROLE_KEY.startsWith('PASTE_')
 );
+
+if (env.NODE_ENV === 'production' && !isSupabaseConfigured) {
+  console.error(
+    'FATAL: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured in production.'
+  );
+  process.exit(1);
+}

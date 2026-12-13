@@ -269,6 +269,7 @@ export const createYearbookSchema = z.object({
   status: z.enum(['Drafting', 'Layout Review', 'For Printing', 'Published']),
   pages: z.coerce.number().int().min(1, 'Page count must be greater than 0'),
   editor_in_chief: z.string().trim().min(2, 'Editor-in-Chief is required').max(150),
+  cover_photo_url: z.string().trim().max(2_000_000).optional().nullable(),
 });
 
 export const updateYearbookSchema = createYearbookSchema.partial();
@@ -294,6 +295,7 @@ export const createSchoolPaperSchema = z.object({
     .nullable(),
   managing_editor: z.string().trim().min(2, 'Managing Editor is required').max(150),
   status: z.enum(['Layouting', 'Copyediting', 'Published']),
+  cover_photo_url: z.string().trim().max(2_000_000).optional().nullable(),
 });
 
 export const updateSchoolPaperSchema = createSchoolPaperSchema.partial();

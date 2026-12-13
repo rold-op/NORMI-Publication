@@ -12,6 +12,17 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   }
 
   const headers = new Headers(init.headers);
+  headers.set('X-Requested-With', 'XMLHttpRequest');
+
+  // Attach unique idempotency request_id on all mutating calls
+  const method = (init.method ?? 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && !headers.has('X-Request-Id')) {
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    headers.set('X-Request-Id', requestId);
+  }
 
   if (supabaseClient) {
     const { data } = await supabaseClient.auth.getSession();

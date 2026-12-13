@@ -100,8 +100,20 @@ export interface EditorialBoardDTO {
   can_upload_photos: boolean;
   can_publish_editions: boolean;
   is_admin: boolean;
+  has_completed_onboarding?: boolean;
+  publication_role_id?: string | null;
+  avatar_url?: string | null;
+  auth_provider?: 'google' | 'email';
   created_at?: string;
   updated_at?: string;
+}
+
+export interface PublicationRoleDTO {
+  id: string;
+  role_name: string;
+  display_order: number;
+  assigned_user_id: string | null;
+  assigned_at: string | null;
 }
 
 export interface CreateBoardMemberPayload {

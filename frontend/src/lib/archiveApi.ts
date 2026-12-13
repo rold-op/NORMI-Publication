@@ -3,6 +3,7 @@ import type {
   CreateBoardMemberPayload,
   EditorialAuditLogDTO,
   EditorialBoardDTO,
+  PublicationRoleDTO,
 } from '@api/contracts/editorialBoard.contract';
 import type {
   CreateSchoolPaperPayload,
@@ -25,6 +26,23 @@ import type { ArchiveStoreState } from './seedData';
 import { supabaseClient } from './supabaseClient';
 
 const STORAGE_BUCKET = 'graduation-photos';
+
+const STUDENT_COLUMNS =
+  'id, first_name, middle_initial, last_name, gender, address, phone_number, rfid_uid, yearbook_claimed, school_papers_claimed, created_at, updated_at';
+const ACADEMIC_RECORD_COLUMNS =
+  'id, student_id, department, department_student_id, course_or_strand, section, year_level, school_year_graduated, photo_url, photo_size_kb, is_verified, verified_at, yearbook_claimed, yearbook_claimed_at, school_papers_claimed, school_papers_claimed_at, created_at, updated_at';
+const STUDENT_WITH_RECORDS_SELECT = `${STUDENT_COLUMNS}, records:student_academic_records(${ACADEMIC_RECORD_COLUMNS})`;
+const YEARBOOK_COLUMNS =
+  'id, school_year, title, theme, scope, status, pages, editor_in_chief, cover_photo_url, created_at, updated_at';
+const SCHOOL_PAPER_COLUMNS =
+  'id, volume_issue, school_year, title, headline, category, pages, release_date, managing_editor, status, cover_photo_url, created_at, updated_at';
+const EDITORIAL_BOARD_COLUMNS =
+  'id, auth_user_id, full_name, staff_id, email, role, division, term_sy, status, can_import_csv, can_upload_photos, can_publish_editions, is_admin, has_completed_onboarding, publication_role_id, avatar_url, auth_provider, created_at, updated_at';
+const PUBLICATION_ROLE_COLUMNS =
+  'id, role_name, display_order, assigned_user_id, assigned_at';
+const AUDIT_LOG_COLUMNS = 'id, actor_id, actor_name, action, action_type, created_at';
+const CLAIMING_LOG_COLUMNS =
+  'id, student_id, record_id, institutional_student_id, student_full_name, department, course_or_strand, school_year, item_type, verification_method, approved_by_staff_id, approved_by_name, remarks, claimed_at';
 
 function isNetworkFailure(err: unknown): boolean {
   return err instanceof TypeError;
@@ -71,6 +89,38 @@ async function hydrateClientPortraitUrls(
   }));
 }
 
+async function hydrateClientCoverUrls<T extends { cover_photo_url?: string | null }>(
+  items: T[]
+): Promise<T[]> {
+  if (!supabaseClient) return items;
+  const paths = items
+    .map((item) => item.cover_photo_url)
+    .filter(
+      (url): url is string =>
+        Boolean(url) &&
+        !url!.startsWith('http://') &&
+        !url!.startsWith('https://') &&
+        !url!.startsWith('data:')
+    );
+  if (paths.length === 0) return items;
+
+  const { data } = await supabaseClient.storage
+    .from(STORAGE_BUCKET)
+    .createSignedUrls(Array.from(new Set(paths)), 60 * 60 * 24 * 7);
+
+  const signedMap = new Map<string, string>();
+  for (const item of data ?? []) {
+    if (item.path && item.signedUrl) signedMap.set(item.path, item.signedUrl);
+  }
+
+  return items.map((item) => ({
+    ...item,
+    cover_photo_url: item.cover_photo_url
+      ? signedMap.get(item.cover_photo_url) ?? item.cover_photo_url
+      : null,
+  }));
+}
+
 async function insertClientAuditLog(
   action: string,
   actionType: EditorialAuditLogDTO['action_type'],
@@ -84,7 +134,7 @@ async function insertClientAuditLog(
       action,
       action_type: actionType,
     })
-    .select('*')
+    .select(AUDIT_LOG_COLUMNS)
     .single();
   return (data as EditorialAuditLogDTO | null) ?? null;
 }
@@ -93,23 +143,32 @@ const SUPABASE_PAGE_SIZE = 1000;
 
 async function fetchAllStudentsClient(): Promise<StudentWithRecordsDTO[]> {
   if (!supabaseClient) return [];
+
+  const { count, error: countErr } = await supabaseClient
+    .from('students')
+    .select('id', { count: 'exact', head: true });
+
+  if (countErr) throw new Error(countErr.message);
+  const total = count ?? 0;
+  if (total === 0) return [];
+
+  const totalPages = Math.ceil(total / SUPABASE_PAGE_SIZE);
+  const results = await Promise.all(
+    Array.from({ length: totalPages }, (_, pageIdx) => {
+      const offset = pageIdx * SUPABASE_PAGE_SIZE;
+      return supabaseClient!
+        .from('students')
+        .select(STUDENT_WITH_RECORDS_SELECT)
+        .order('last_name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + SUPABASE_PAGE_SIZE - 1);
+    })
+  );
+
   const allStudents: StudentWithRecordsDTO[] = [];
-  let offset = 0;
-
-  while (true) {
-    const { data, error } = await supabaseClient
-      .from('students')
-      .select('*, records:student_academic_records(*)')
-      .order('last_name', { ascending: true })
-      .order('id', { ascending: true })
-      .range(offset, offset + SUPABASE_PAGE_SIZE - 1);
-
-    if (error) throw new Error(error.message);
-    if (!data || data.length === 0) break;
-
-    allStudents.push(...(data as StudentWithRecordsDTO[]));
-    if (data.length < SUPABASE_PAGE_SIZE) break;
-    offset += SUPABASE_PAGE_SIZE;
+  for (const res of results) {
+    if (res.error) throw new Error(res.error.message);
+    if (res.data) allStudents.push(...(res.data as StudentWithRecordsDTO[]));
   }
 
   return allStudents;
@@ -139,16 +198,16 @@ export async function fetchFullArchive(): Promise<ArchiveStoreState> {
 
     const [allStudents, yearbooksQ, papersQ, boardQ, logsQ] = await Promise.all([
       fetchAllStudentsClient(),
-      supabaseClient.from('yearbooks').select('*').order('school_year', { ascending: false }),
-      supabaseClient.from('school_papers').select('*').order('created_at', { ascending: false }),
+      supabaseClient.from('yearbooks').select(YEARBOOK_COLUMNS).order('school_year', { ascending: false }),
+      supabaseClient.from('school_papers').select(SCHOOL_PAPER_COLUMNS).order('created_at', { ascending: false }),
       supabaseClient
         .from('editorial_board')
-        .select('*')
+        .select(EDITORIAL_BOARD_COLUMNS)
         .order('is_admin', { ascending: false })
         .order('full_name', { ascending: true }),
       supabaseClient
         .from('editorial_audit_logs')
-        .select('*')
+        .select(AUDIT_LOG_COLUMNS)
         .order('created_at', { ascending: false })
         .limit(50),
     ]);
@@ -158,12 +217,16 @@ export async function fetchFullArchive(): Promise<ArchiveStoreState> {
     if (boardQ.error) throw new Error(boardQ.error.message);
     if (logsQ.error) throw new Error(logsQ.error.message);
 
-    const hydratedStudents = await hydrateClientPortraitUrls(allStudents);
+    const [hydratedStudents, hydratedYearbooks, hydratedPapers] = await Promise.all([
+      hydrateClientPortraitUrls(allStudents),
+      hydrateClientCoverUrls((yearbooksQ.data ?? []) as YearbookDTO[]),
+      hydrateClientCoverUrls((papersQ.data ?? []) as SchoolPaperDTO[]),
+    ]);
 
     return {
       students: hydratedStudents,
-      yearbooks: (yearbooksQ.data ?? []) as YearbookDTO[],
-      schoolPapers: (papersQ.data ?? []) as SchoolPaperDTO[],
+      yearbooks: hydratedYearbooks,
+      schoolPapers: hydratedPapers,
       boardMembers: (boardQ.data ?? []) as EditorialBoardDTO[],
       auditLogs: (logsQ.data ?? []) as EditorialAuditLogDTO[],
     };
@@ -193,7 +256,7 @@ export async function createStudentInDb(
         address: payload.address,
         phone_number: payload.phone_number || null,
       })
-      .select('*')
+      .select(STUDENT_COLUMNS)
       .single();
     if (stErr || !student) throw new Error(stErr?.message ?? 'Failed to create student');
 
@@ -208,7 +271,7 @@ export async function createStudentInDb(
         year_level: payload.year_level,
         school_year_graduated: payload.school_year_graduated || null,
       })
-      .select('*')
+      .select(ACADEMIC_RECORD_COLUMNS)
       .single();
     if (recErr || !record) throw new Error(recErr?.message ?? 'Failed to create academic record');
 
@@ -247,7 +310,7 @@ export async function updateStudentInDb(
         phone_number: payload.phone_number || null,
       })
       .eq('id', studentId)
-      .select('*')
+      .select(STUDENT_COLUMNS)
       .single();
     if (stErr || !student) throw new Error(stErr?.message ?? 'Failed to update student');
 
@@ -275,7 +338,7 @@ export async function updateStudentInDb(
 
     const { data: records } = await supabaseClient
       .from('student_academic_records')
-      .select('*')
+      .select(ACADEMIC_RECORD_COLUMNS)
       .eq('student_id', studentId);
 
     await insertClientAuditLog(
@@ -316,7 +379,7 @@ export async function addAcademicLevelInDb(
         year_level: payload.year_level,
         school_year_graduated: payload.school_year_graduated || null,
       })
-      .select('*')
+      .select(ACADEMIC_RECORD_COLUMNS)
       .single();
     if (error || !record) throw new Error(error?.message ?? 'Could not attach academic level');
 
@@ -350,7 +413,7 @@ export async function verifyAcademicRecordInDb(
 
     const { data: existing, error: fetchErr } = await supabaseClient
       .from('student_academic_records')
-      .select('*')
+      .select('id, student_id, photo_url')
       .eq('id', recordId)
       .eq('student_id', studentId)
       .single();
@@ -374,7 +437,7 @@ export async function verifyAcademicRecordInDb(
       })
       .eq('id', recordId)
       .eq('student_id', studentId)
-      .select('*')
+      .select(ACADEMIC_RECORD_COLUMNS)
       .single();
 
     if (updateErr || !updated) {
@@ -583,8 +646,8 @@ export async function saveYearbookInDb(
     if (!isNetworkFailure(err) || !supabaseClient) throw err;
 
     const query = existingId
-      ? supabaseClient.from('yearbooks').update(payload).eq('id', existingId).select('*').single()
-      : supabaseClient.from('yearbooks').insert(payload).select('*').single();
+      ? supabaseClient.from('yearbooks').update(payload).eq('id', existingId).select(YEARBOOK_COLUMNS).single()
+      : supabaseClient.from('yearbooks').insert(payload).select(YEARBOOK_COLUMNS).single();
 
     const { data, error } = await query;
     if (error || !data) throw new Error(error?.message ?? 'Failed to save yearbook');
@@ -624,9 +687,9 @@ export async function saveSchoolPaperInDb(
           .from('school_papers')
           .update(normalized)
           .eq('id', existingId)
-          .select('*')
+          .select(SCHOOL_PAPER_COLUMNS)
           .single()
-      : supabaseClient.from('school_papers').insert(normalized).select('*').single();
+      : supabaseClient.from('school_papers').insert(normalized).select(SCHOOL_PAPER_COLUMNS).single();
 
     const { data, error } = await query;
     if (error || !data) throw new Error(error?.message ?? 'Failed to save school paper');
@@ -637,6 +700,55 @@ export async function saveSchoolPaperInDb(
       actorName
     );
     return data as SchoolPaperDTO;
+  }
+}
+
+export async function uploadPublicationCoverInDb(
+  kind: 'yearbooks' | 'school-papers',
+  entityId: string,
+  coverBlob: Blob,
+  actorName: string
+): Promise<string> {
+  const formData = new FormData();
+  formData.append('cover', coverBlob, `${entityId}-cover.jpg`);
+
+  try {
+    const res = await apiFetch<{ cover_photo_url: string }>(`/api/${kind}/${entityId}/cover`, {
+      method: 'POST',
+      body: formData,
+    });
+    return res.cover_photo_url;
+  } catch (err) {
+    if (!isNetworkFailure(err) || !supabaseClient) throw err;
+
+    const storagePath = `covers/${kind}/${entityId}.jpg`;
+    const { error: uploadErr } = await supabaseClient.storage
+      .from(STORAGE_BUCKET)
+      .upload(storagePath, coverBlob, {
+        contentType: 'image/jpeg',
+        upsert: true,
+        cacheControl: '3600',
+      });
+    if (uploadErr) throw new Error(uploadErr.message);
+
+    const table = kind === 'yearbooks' ? 'yearbooks' : 'school_papers';
+    const { error: updateErr } = await supabaseClient
+      .from(table)
+      .update({ cover_photo_url: storagePath })
+      .eq('id', entityId);
+    if (updateErr) throw new Error(updateErr.message);
+
+    const { data: signed } = await supabaseClient.storage
+      .from(STORAGE_BUCKET)
+      .createSignedUrl(storagePath, 60 * 60 * 24 * 7);
+
+    await insertClientAuditLog(
+      `Uploaded cover photo for ${kind === 'yearbooks' ? 'Yearbook' : 'School Paper'} (${entityId.slice(0, 8)}).`,
+      kind === 'yearbooks' ? 'Yearbook' : 'School Paper',
+      actorName
+    );
+
+    return signed?.signedUrl ?? storagePath;
   }
 }
 
@@ -662,9 +774,9 @@ export async function saveBoardMemberInDb(
           .from('editorial_board')
           .update(payload)
           .eq('id', existingId)
-          .select('*')
+          .select(EDITORIAL_BOARD_COLUMNS)
           .single()
-      : supabaseClient.from('editorial_board').insert(payload).select('*').single();
+      : supabaseClient.from('editorial_board').insert(payload).select(EDITORIAL_BOARD_COLUMNS).single();
 
     const { data, error } = await query;
     if (error || !data) throw new Error(error?.message ?? 'Failed to save board member');
@@ -700,7 +812,7 @@ export async function toggleBoardMemberStatusInDb(
       .from('editorial_board')
       .update({ status: nextStatus })
       .eq('id', memberId)
-      .select('*')
+      .select(EDITORIAL_BOARD_COLUMNS)
       .single();
     if (error || !data) throw new Error(error?.message ?? 'Failed to toggle status');
 
@@ -745,7 +857,7 @@ export async function fetchClaimingLogsInDb(): Promise<ClaimingLogDTO[]> {
     if (!isNetworkFailure(err) || !supabaseClient) throw err;
     const { data, error } = await supabaseClient
       .from('claiming_logs')
-      .select('*')
+      .select(CLAIMING_LOG_COLUMNS)
       .order('claimed_at', { ascending: false })
       .limit(1000);
     if (error) throw new Error(error.message);
@@ -782,52 +894,56 @@ export async function createClaimInDb(payload: CreateClaimPayload): Promise<Clai
       if (claimsPapers && rec.school_papers_claimed) {
         throw new Error('School Papers have already been claimed for this student record.');
       }
+    }
 
-      const recUpdate: Record<string, unknown> = {};
-      if (claimsYearbook) {
-        recUpdate.yearbook_claimed = true;
-        recUpdate.yearbook_claimed_at = nowIso;
-      }
-      if (claimsPapers) {
-        recUpdate.school_papers_claimed = true;
-        recUpdate.school_papers_claimed_at = nowIso;
-      }
-
-      const { error: recUpdateErr } = await supabaseClient
-        .from('student_academic_records')
-        .update(recUpdate)
-        .eq('id', payload.record_id)
-        .eq('student_id', payload.student_id);
-
-      if (recUpdateErr) throw new Error(recUpdateErr.message);
+    const recUpdate: Record<string, unknown> = {};
+    if (claimsYearbook) {
+      recUpdate.yearbook_claimed = true;
+      recUpdate.yearbook_claimed_at = nowIso;
+    }
+    if (claimsPapers) {
+      recUpdate.school_papers_claimed = true;
+      recUpdate.school_papers_claimed_at = nowIso;
     }
 
     const studentUpdate: Record<string, unknown> = {};
     if (claimsYearbook) studentUpdate.yearbook_claimed = true;
     if (claimsPapers) studentUpdate.school_papers_claimed = true;
-    if (Object.keys(studentUpdate).length > 0) {
-      await supabaseClient.from('students').update(studentUpdate).eq('id', payload.student_id);
-    }
 
-    const { data: claimLog, error: logErr } = await supabaseClient
-      .from('claiming_logs')
-      .insert({
-        student_id: payload.student_id,
-        record_id: payload.record_id ?? null,
-        institutional_student_id: payload.institutional_student_id,
-        student_full_name: payload.student_full_name,
-        department: payload.department,
-        course_or_strand: payload.course_or_strand ?? null,
-        school_year: payload.school_year ?? null,
-        item_type: payload.item_type,
-        verification_method: payload.verification_method,
-        approved_by_staff_id: payload.approved_by_staff_id ?? null,
-        approved_by_name: payload.approved_by_name,
-        remarks: payload.remarks || null,
-        claimed_at: nowIso,
-      })
-      .select('*')
-      .single();
+    const [recUpdateRes, _studentUpdateRes, logInsertRes] = await Promise.all([
+      payload.record_id && Object.keys(recUpdate).length > 0
+        ? supabaseClient
+            .from('student_academic_records')
+            .update(recUpdate)
+            .eq('id', payload.record_id)
+            .eq('student_id', payload.student_id)
+        : Promise.resolve({ error: null }),
+      Object.keys(studentUpdate).length > 0
+        ? supabaseClient.from('students').update(studentUpdate).eq('id', payload.student_id)
+        : Promise.resolve({ error: null }),
+      supabaseClient
+        .from('claiming_logs')
+        .insert({
+          student_id: payload.student_id,
+          record_id: payload.record_id ?? null,
+          institutional_student_id: payload.institutional_student_id,
+          student_full_name: payload.student_full_name,
+          department: payload.department,
+          course_or_strand: payload.course_or_strand ?? null,
+          school_year: payload.school_year ?? null,
+          item_type: payload.item_type,
+          verification_method: payload.verification_method,
+          approved_by_staff_id: payload.approved_by_staff_id ?? null,
+          approved_by_name: payload.approved_by_name,
+          remarks: payload.remarks || null,
+          claimed_at: nowIso,
+        })
+        .select(CLAIMING_LOG_COLUMNS)
+        .single(),
+    ]);
+
+    if (recUpdateRes.error) throw new Error(recUpdateRes.error.message);
+    const { data: claimLog, error: logErr } = logInsertRes;
 
     if (logErr || !claimLog) throw new Error(logErr?.message ?? 'Unable to record claim log');
 
@@ -863,5 +979,123 @@ export async function bindStudentRfidInDb(studentId: string, rfidUid: string): P
       .update({ rfid_uid: rfidUid.trim() })
       .eq('id', studentId);
     if (error) throw new Error(error.message);
+  }
+}
+
+export async function fetchPublicationRolesInDb(): Promise<PublicationRoleDTO[]> {
+  try {
+    const res = await apiFetch<{ roles: PublicationRoleDTO[] }>(
+      '/api/editorial-board/publication-roles'
+    );
+    return (res.roles ?? []).filter((r) => !r.assigned_user_id);
+  } catch (err) {
+    if (!isNetworkFailure(err) || !supabaseClient) throw err;
+    const { data, error } = await supabaseClient
+      .from('publication_roles')
+      .select(PUBLICATION_ROLE_COLUMNS)
+      .is('assigned_user_id', null)
+      .order('display_order', { ascending: true });
+    if (error) throw new Error(error.message);
+    return (data ?? []) as PublicationRoleDTO[];
+  }
+}
+
+export async function uploadProfileAvatarInDb(userId: string, file: File): Promise<string> {
+  if (!supabaseClient) {
+    throw new Error('Supabase storage is not configured.');
+  }
+  const allowedTypes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+  if (!allowedTypes.has(file.type)) {
+    throw new Error('Please choose a JPG, PNG, or WebP image file.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Profile photo must be 5 MB or smaller.');
+  }
+
+  const ext =
+    file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+  const storagePath = `${userId}/profile.${ext}`;
+
+  const { error: uploadErr } = await supabaseClient.storage
+    .from('avatars')
+    .upload(storagePath, file, {
+      contentType: file.type === 'image/jpg' ? 'image/jpeg' : file.type,
+      upsert: true,
+      cacheControl: '3600',
+    });
+
+  if (uploadErr) {
+    throw new Error(uploadErr.message);
+  }
+
+  const { data } = supabaseClient.storage.from('avatars').getPublicUrl(storagePath);
+  const publicUrl = `${data.publicUrl}?t=${Date.now()}`;
+
+  // Silently persist into editorial_board right away
+  await supabaseClient
+    .from('editorial_board')
+    .update({ avatar_url: publicUrl })
+    .eq('auth_user_id', userId);
+
+  return publicUrl;
+}
+
+export async function claimPublicationRoleInDb(
+  roleId: string,
+  avatarUrl?: string | null
+): Promise<{ role: PublicationRoleDTO; boardMember: EditorialBoardDTO | null }> {
+  try {
+    const res = await apiFetch<{ role: PublicationRoleDTO; boardMember: EditorialBoardDTO }>(
+      '/api/editorial-board/onboarding/claim-role',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          role_id: roleId,
+          ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
+        }),
+      }
+    );
+    return res;
+  } catch (err) {
+    if (!isNetworkFailure(err) || !supabaseClient) throw err;
+
+    const { data, error } = await supabaseClient.rpc('claim_publication_role', {
+      p_role_id: roleId,
+      p_avatar_url: avatarUrl ?? null,
+    });
+    if (error) {
+      if (error.message.includes('ROLE_ALREADY_TAKEN')) {
+        throw new Error(
+          'This role was just claimed by another user. Please choose another available position.'
+        );
+      }
+      if (error.message.includes('USER_ALREADY_ASSIGNED_ROLE')) {
+        throw new Error('You have already claimed an exclusive publication role.');
+      }
+      throw new Error(error.message);
+    }
+
+    const claimedRow = Array.isArray(data) ? data[0] : data;
+    const claimedRole: PublicationRoleDTO = {
+      id: claimedRow.role_id,
+      role_name: claimedRow.role_name,
+      display_order: claimedRow.display_order,
+      assigned_user_id: claimedRow.assigned_user_id,
+      assigned_at: claimedRow.assigned_at,
+    };
+
+    const { data: sessionData } = await supabaseClient.auth.getSession();
+    const uid = sessionData.session?.user?.id;
+    let boardMember: EditorialBoardDTO | null = null;
+    if (uid) {
+      const { data: member } = await supabaseClient
+        .from('editorial_board')
+        .select(EDITORIAL_BOARD_COLUMNS)
+        .eq('auth_user_id', uid)
+        .maybeSingle();
+      boardMember = (member as EditorialBoardDTO | null) ?? null;
+    }
+
+    return { role: claimedRole, boardMember };
   }
 }

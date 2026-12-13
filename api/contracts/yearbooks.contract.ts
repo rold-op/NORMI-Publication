@@ -27,6 +27,7 @@ export interface YearbookDTO {
   status: YearbookStatus;
   pages: number;
   editor_in_chief: string;
+  cover_photo_url?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -39,6 +40,7 @@ export interface CreateYearbookPayload {
   status: YearbookStatus;
   pages: number;
   editor_in_chief: string;
+  cover_photo_url?: string | null;
 }
 
 export type UpdateYearbookPayload = Partial<CreateYearbookPayload>;

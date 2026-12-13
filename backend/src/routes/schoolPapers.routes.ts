@@ -3,10 +3,17 @@ import {
   createSchoolPaperSchema,
   updateSchoolPaperSchema,
 } from '../../../api/validators/zodSchemas';
+import { SCHOOL_PAPER_COLUMNS } from '../config/dbColumns';
 import { getSupabaseAdmin } from '../config/supabaseAdmin';
 import { authMiddleware, type AuthenticatedRequest } from '../middleware/authMiddleware';
 import { requirePermission } from '../middleware/rbacGuard';
+import { hasValidImageMagicBytes, validateUuidParams } from '../middleware/securityMiddleware';
+import { coverUploadMiddleware } from '../middleware/uploadMiddleware';
 import { recordAuditLog } from '../services/auditLog.service';
+import {
+  compressAndStoreCoverPhoto,
+  hydrateCoverSignedUrls,
+} from '../services/imageCompression.service';
 
 export const schoolPapersRouter = Router();
 
@@ -17,11 +24,12 @@ schoolPapersRouter.get('/', async (_req: AuthenticatedRequest, res: Response, ne
     const supabase = getSupabaseAdmin();
     const { data, error } = await supabase
       .from('school_papers')
-      .select('*')
+      .select(SCHOOL_PAPER_COLUMNS)
       .order('created_at', { ascending: false });
 
     if (error) throw new Error(error.message);
-    res.json({ schoolPapers: data ?? [] });
+    const hydrated = await hydrateCoverSignedUrls(data ?? []);
+    res.json({ schoolPapers: hydrated });
   } catch (err) {
     next(err);
   }
@@ -47,7 +55,7 @@ schoolPapersRouter.post(
       const { data, error } = await supabase
         .from('school_papers')
         .insert(payload)
-        .select('*')
+        .select(SCHOOL_PAPER_COLUMNS)
         .single();
 
       if (error || !data) {
@@ -62,7 +70,8 @@ schoolPapersRouter.post(
         actionType: 'School Paper',
       });
 
-      res.status(201).json({ schoolPaper: data });
+      const [hydrated] = await hydrateCoverSignedUrls([data]);
+      res.status(201).json({ schoolPaper: hydrated });
     } catch (err) {
       next(err);
     }
@@ -71,6 +80,7 @@ schoolPapersRouter.post(
 
 schoolPapersRouter.patch(
   '/:id',
+  validateUuidParams('id'),
   requirePermission('can_publish_editions'),
   async (req: AuthenticatedRequest, res: Response, next) => {
     try {
@@ -90,7 +100,7 @@ schoolPapersRouter.patch(
         .from('school_papers')
         .update(payload)
         .eq('id', req.params.id)
-        .select('*')
+        .select(SCHOOL_PAPER_COLUMNS)
         .single();
 
       if (error || !data) {
@@ -105,7 +115,63 @@ schoolPapersRouter.patch(
         actionType: 'School Paper',
       });
 
-      res.json({ schoolPaper: data });
+      const [hydrated] = await hydrateCoverSignedUrls([data]);
+      res.json({ schoolPaper: hydrated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+schoolPapersRouter.post(
+  '/:id/cover',
+  validateUuidParams('id'),
+  requirePermission('can_publish_editions'),
+  coverUploadMiddleware.single('cover'),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      if (!req.file) {
+        res.status(400).json({ error: 'A cover image file (.jpg, .png, or .webp) is required.' });
+        return;
+      }
+      if (!hasValidImageMagicBytes(req.file.buffer)) {
+        res.status(415).json({ error: 'Invalid image file signature.' });
+        return;
+      }
+
+      const paperId = String(req.params.id);
+      const supabase = getSupabaseAdmin();
+      const { data: existing, error: fetchErr } = await supabase
+        .from('school_papers')
+        .select('id, title, volume_issue')
+        .eq('id', paperId)
+        .maybeSingle();
+
+      if (fetchErr || !existing) {
+        res.status(404).json({ error: 'School paper issue not found.' });
+        return;
+      }
+
+      const uploaded = await compressAndStoreCoverPhoto(req.file.buffer, 'school-papers', paperId);
+      const { error: updateErr } = await supabase
+        .from('school_papers')
+        .update({ cover_photo_url: uploaded.storagePath })
+        .eq('id', paperId);
+
+      if (updateErr) throw new Error(updateErr.message);
+
+      await recordAuditLog({
+        actorId: req.boardMember?.id,
+        actorName: req.boardMember?.full_name ?? 'Editorial Office',
+        action: `Uploaded cover photo for "${existing.title}" (${existing.volume_issue}, ${uploaded.compressedKb} KB).`,
+        actionType: 'School Paper',
+      });
+
+      res.json({
+        cover_photo_url: uploaded.signedUrl ?? uploaded.storagePath,
+        storage_path: uploaded.storagePath,
+        compressed_kb: uploaded.compressedKb,
+      });
     } catch (err) {
       next(err);
     }

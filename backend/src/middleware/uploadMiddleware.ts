@@ -24,3 +24,25 @@ export const portraitUploadMiddleware = multer({
     cb(null, true);
   },
 });
+
+export const coverUploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_RAW_PORTRAIT_BYTES,
+    files: 1,
+  },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const validMimes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+    const validExts = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+
+    if (!validMimes.has(file.mimetype) || !validExts.has(ext)) {
+      const err = new Error('Only .jpg, .jpeg, .png, or .webp cover images are accepted.');
+      (err as Error & { statusCode?: number }).statusCode = 415;
+      cb(err);
+      return;
+    }
+
+    cb(null, true);
+  },
+});

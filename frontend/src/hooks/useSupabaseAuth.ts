@@ -20,6 +20,7 @@ export interface AuthState {
   user: User | null;
   userEmail: string | null;
   userFullName: string | null;
+  userAvatarUrl: string | null;
   authProvider: string | null;
   authError: string | null;
   activeMember: EditorialBoardDTO | null;
@@ -103,11 +104,18 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
       }
 
       if (!activeSession) {
-        if (window.location.pathname !== '/login') {
+        const isPendingOAuthCallback =
+          window.location.pathname.startsWith('/auth/callback') &&
+          (window.location.search.includes('code=') ||
+            window.location.hash.includes('access_token='));
+        if (!isPendingOAuthCallback && window.location.pathname !== '/login') {
           window.history.replaceState(null, '', '/login');
         }
       } else {
-        if (window.location.pathname === '/login') {
+        if (
+          window.location.pathname === '/login' ||
+          window.location.pathname.startsWith('/auth/callback')
+        ) {
           window.history.replaceState(null, '', '/');
         }
         void triggerGoogleConfirmationIfNeeded(activeSession.user);
@@ -146,7 +154,10 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
       }
 
       if (activeSession && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) {
-        if (window.location.pathname === '/login') {
+        if (
+          window.location.pathname === '/login' ||
+          window.location.pathname.startsWith('/auth/callback')
+        ) {
           window.history.replaceState(null, '', '/');
         }
         void triggerGoogleConfirmationIfNeeded(activeSession.user);
@@ -194,7 +205,7 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
     const { error } = await supabaseClient.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: window.location.origin,
+        redirectTo: `${window.location.origin}/auth/callback`,
         queryParams: {
           access_type: 'offline',
           prompt: 'select_account',
@@ -338,14 +349,31 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
     (user?.user_metadata?.full_name as string | undefined) ||
     (user?.user_metadata?.name as string | undefined) ||
     null;
+  const googleAvatarUrl =
+    (user?.user_metadata?.avatar_url as string | undefined) ||
+    (user?.user_metadata?.picture as string | undefined) ||
+    null;
   const authProvider = (user?.app_metadata?.provider as string | undefined) ?? null;
 
   const matchedMember =
+    (user?.id ? boardMembers.find((m) => m.auth_user_id === user.id) : null) ??
     (userEmail
       ? boardMembers.find((m) => m.email.toLowerCase() === userEmail.toLowerCase())
       : null) ??
-    boardMembers.find((m) => m.is_admin && m.status === 'Active') ??
     null;
+
+  const userAvatarUrl = matchedMember?.avatar_url ?? googleAvatarUrl ?? null;
+
+  // Silently sync Google OAuth avatar_url into editorial_board if not yet persisted
+  useEffect(() => {
+    if (!supabaseClient || !user?.id || authProvider !== 'google' || !googleAvatarUrl) return;
+    if (matchedMember?.avatar_url) return;
+    void supabaseClient
+      .from('editorial_board')
+      .update({ avatar_url: googleAvatarUrl, auth_provider: 'google' })
+      .eq('auth_user_id', user.id)
+      .is('avatar_url', null);
+  }, [user?.id, authProvider, googleAvatarUrl, matchedMember?.avatar_url]);
 
   return {
     isConfigured: isSupabaseFrontendConfigured,
@@ -357,6 +385,7 @@ export function useSupabaseAuth(boardMembers: EditorialBoardDTO[]): AuthState {
     user,
     userEmail,
     userFullName,
+    userAvatarUrl,
     authProvider,
     authError,
     activeMember: matchedMember,

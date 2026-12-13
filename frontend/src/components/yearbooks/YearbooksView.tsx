@@ -4,13 +4,13 @@ import {
   BookStack,
   EditPencil,
   Plus,
+  Xmark,
 } from 'iconoir-react';
 import { isGraduatingTier, type StudentWithRecordsDTO } from '@api/contracts/students.contract';
 import {
   YEARBOOK_SCOPES,
   YEARBOOK_STATUSES,
   type YearbookDTO,
-  type YearbookStatus,
 } from '@api/contracts/yearbooks.contract';
 import { HoverDropdown } from '../common/HoverDropdown';
 import { SearchInputWithRecents } from '../common/SearchInputWithRecents';
@@ -25,13 +25,6 @@ interface YearbooksViewProps {
   onInspectBatchRoster: (schoolYear: string) => void;
 }
 
-const STATUS_BADGE_MAP: Record<YearbookStatus, string> = {
-  Published: 'bg-brand-soft text-brand',
-  'For Printing': 'bg-gold-soft text-gold-ink',
-  'Layout Review': 'bg-gold-soft text-gold-ink',
-  Drafting: 'bg-canvas text-ink-secondary border border-hairline',
-};
-
 export function YearbooksView({
   yearbooks,
   students,
@@ -42,6 +35,7 @@ export function YearbooksView({
   const [search, setSearch] = useState('');
   const [scopeFilter, setScopeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [previewCover, setPreviewCover] = useState<{ title: string; url: string } | null>(null);
 
   const scopeOptions = [
     { value: 'ALL', label: 'All Department Scopes' },
@@ -166,90 +160,123 @@ export function YearbooksView({
         </div>
       </div>
 
-      {/* Catalog Grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {filtered.map((yb, idx) => {
-          const readiness = computeBatchReadiness(yb.school_year, yb.scope);
-          return (
-            <ScrollReveal key={yb.id} delay={(idx % 2) * 0.05}>
-              <article className="card-archival flex h-full flex-col justify-between p-5">
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="tabular-nums inline-flex items-center gap-1.5 rounded-md bg-canvas px-2.5 py-1 text-[12px] font-semibold text-ink-primary border border-hairline">
-                    <BookStack className="h-3.5 w-3.5 text-brand" />
-                    SY {yb.school_year} Batch
-                  </span>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${STATUS_BADGE_MAP[yb.status]}`}
+      {/* Catalog Grid (Photo-only resting cards + bottom slide-up hover drawer) */}
+      {filtered.length === 0 ? (
+        <div className="card-archival flex flex-col items-center justify-center px-6 py-14 text-center">
+          <BookStack className="h-8 w-8 text-ink-secondary/60" />
+          <p className="mt-3 text-[14px] font-semibold text-ink-primary">
+            No yearbook editions match your filters
+          </p>
+          <p className="mt-1 text-[12.5px] text-ink-secondary">
+            Create a new yearbook edition or adjust your search and status filters above.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {filtered.map((yb, idx) => {
+            const readiness = computeBatchReadiness(yb.school_year, yb.scope);
+            return (
+              <ScrollReveal key={yb.id} delay={(idx % 4) * 0.04}>
+                <article
+                  tabIndex={0}
+                  className="group relative aspect-[3/4] w-full overflow-hidden rounded-2xl bg-[#FFFFFF] p-3.5 shadow-[0_4px_20px_-6px_rgba(20,31,24,0.10)] transition-shadow duration-300 hover:shadow-[0_14px_34px_-10px_rgba(20,31,24,0.22)] focus-within:ring-2 focus-within:ring-brand/40 focus:outline-none"
+                >
+                  {/* Padded, centered, non-stretched cover photo (Photo-only resting state) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      yb.cover_photo_url
+                        ? setPreviewCover({ title: yb.title, url: yb.cover_photo_url })
+                        : onOpenEditYearbook(yb)
+                    }
+                    aria-label={yb.cover_photo_url ? `Preview ${yb.title} cover` : `Upload cover for ${yb.title}`}
+                    className="flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-[#F4F8F5] focus:outline-none"
                   >
-                    {yb.status}
-                  </span>
-                </div>
+                    {yb.cover_photo_url ? (
+                      <img
+                        src={yb.cover_photo_url}
+                        alt={`${yb.title} cover`}
+                        loading="lazy"
+                        decoding="async"
+                        className="max-h-full max-w-full select-none object-contain"
+                      />
+                    ) : (
+                      <BookStack className="h-12 w-12 text-ink-secondary/45" />
+                    )}
+                  </button>
 
-                <h3 className="typo-card-heading mt-3">{yb.title}</h3>
-                {yb.theme && (
-                  <p className="mt-1 text-[13px] text-ink-secondary">{yb.theme}</p>
-                )}
+                  {/* Bottom Slide-Up Hover Drawer (solid NORMI forest-green theme, gentle 150ms hover-in delay, instant hover-out) */}
+                  <div className="absolute inset-x-0 bottom-0 flex min-h-[30%] translate-y-[102%] flex-col justify-between gap-2 bg-[#17582D] px-4 py-3.5 text-white transition-transform duration-300 delay-0 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] group-hover:translate-y-0 group-hover:delay-150 group-focus-within:translate-y-0 group-focus-within:delay-150">
+                    <div className="min-w-0">
+                      <p className="tabular-nums truncate text-[11.5px] font-semibold text-[#F5C14A]">
+                        SY {yb.school_year} • {yb.status} • {yb.pages} pp.
+                      </p>
+                      <h3 className="mt-0.5 truncate text-[14.5px] font-bold leading-snug tracking-[-0.015em] text-white">
+                        {yb.title}
+                      </h3>
+                      <p className="mt-0.5 truncate text-[12px] font-medium text-white/85">
+                        {yb.theme || `${yb.scope} • EIC: ${yb.editor_in_chief}`}
+                      </p>
+                      <p className="tabular-nums mt-0.5 truncate text-[11.5px] font-medium text-white/75">
+                        Portraits: {readiness.uploaded}/{readiness.total} ({readiness.pct}%)
+                      </p>
+                    </div>
 
-                <dl className="mt-4 grid grid-cols-3 gap-3 rounded-lg border border-hairline bg-canvas p-3 text-[12px]">
-                  <div>
-                    <dt className="typo-meta-header">Scope</dt>
-                    <dd className="mt-0.5 font-medium text-ink-primary">{yb.scope}</dd>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onInspectBatchRoster(yb.school_year)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-[11.5px] font-semibold text-white transition-colors hover:bg-white/25"
+                      >
+                        <span>Roster</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenEditYearbook(yb)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#17582D] transition-colors hover:bg-[#EDF4EF]"
+                      >
+                        <EditPencil className="h-3 w-3" />
+                        <span>Edit</span>
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <dt className="typo-meta-header">Editor-in-Chief</dt>
-                    <dd className="mt-0.5 font-medium text-ink-primary">{yb.editor_in_chief}</dd>
-                  </div>
-                  <div>
-                    <dt className="typo-meta-header">Pages</dt>
-                    <dd className="tabular-nums mt-0.5 font-semibold text-ink-primary">
-                      {yb.pages} pp.
-                    </dd>
-                  </div>
-                </dl>
+                </article>
+              </ScrollReveal>
+            );
+          })}
+        </div>
+      )}
 
-                {/* Live Batch Portrait Readiness Bar */}
-                <div className="mt-4">
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="font-medium text-ink-secondary">
-                      Linked Batch Portrait Completion
-                    </span>
-                    <span className="tabular-nums font-semibold text-brand">
-                      {readiness.uploaded}/{readiness.total} ({readiness.pct}%)
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-canvas">
-                    <div
-                      className="h-full rounded-full bg-brand transition-all duration-300"
-                      style={{ width: `${readiness.pct}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-4">
-                <button
-                  type="button"
-                  onClick={() => onInspectBatchRoster(yb.school_year)}
-                  className="btn-tactile inline-flex items-center gap-1.5 rounded-lg border border-hairline bg-canvas px-3 py-1.5 text-[12.5px] font-medium text-ink-primary hover:border-brand/40 hover:bg-brand-soft hover:text-brand"
-                >
-                  <span>Inspect Batch Roster</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenEditYearbook(yb)}
-                  className="btn-tactile inline-flex items-center gap-1.5 rounded-lg border border-hairline bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink-primary hover:border-brand/40 hover:bg-brand-soft hover:text-brand"
-                >
-                  <EditPencil className="h-3.5 w-3.5" />
-                  <span>Edit Edition</span>
-                </button>
-              </div>
-              </article>
-            </ScrollReveal>
-          );
-        })}
-      </div>
+      {/* Full-Size Cover Preview Lightbox */}
+      {previewCover && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-ink-primary/60 backdrop-blur-xs"
+            onClick={() => setPreviewCover(null)}
+          />
+          <div className="relative z-10 max-h-[90vh] max-w-lg overflow-hidden rounded-2xl bg-surface p-3 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between gap-3 px-1">
+              <p className="truncate text-[13.5px] font-semibold text-ink-primary">
+                {previewCover.title}
+              </p>
+              <button
+                type="button"
+                onClick={() => setPreviewCover(null)}
+                aria-label="Close cover preview"
+                className="rounded-lg p-1 text-ink-secondary hover:bg-canvas hover:text-ink-primary"
+              >
+                <Xmark className="h-4 w-4" />
+              </button>
+            </div>
+            <img
+              src={previewCover.url}
+              alt={`${previewCover.title} cover`}
+              className="max-h-[78vh] w-auto rounded-xl object-contain"
+            />
+          </div>
+        </div>
+      )}
     </section>
   );
 }

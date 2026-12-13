@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle, Download, GraduationCap, Refresh, Xmark } from 'iconoir-react';
 import {
   getAvailableCourses,
@@ -62,11 +62,11 @@ export function AlumniArchiveView({ students, onExportToast }: AlumniArchiveView
   const [selectedAlumni, setSelectedAlumni] = useState<VerifiedAlumniEntry | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
 
-  // Real-time debounced search
+  // Real-time debounced search (300ms)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(filters.search.trim().toLowerCase());
-    }, 180);
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [filters.search]);
 
@@ -138,7 +138,7 @@ export function AlumniArchiveView({ students, onExportToast }: AlumniArchiveView
   const strandDisabled = filters.department !== 'ALL' && filters.department !== 'Senior High';
   const courseDisabled = filters.department !== 'ALL' && filters.department !== 'College';
 
-  const handleDepartmentChange = (nextVal: string) => {
+  const handleDepartmentChange = useCallback((nextVal: string) => {
     const nextDept = nextVal as AlumniFilterState['department'];
     setFilters((prev) => ({
       ...prev,
@@ -146,7 +146,11 @@ export function AlumniArchiveView({ students, onExportToast }: AlumniArchiveView
       strand: nextDept !== 'ALL' && nextDept !== 'Senior High' ? 'ALL' : prev.strand,
       course: nextDept !== 'ALL' && nextDept !== 'College' ? 'ALL' : prev.course,
     }));
-  };
+  }, []);
+
+  const handleSelectAlumni = useCallback((entry: VerifiedAlumniEntry) => {
+    setSelectedAlumni(entry);
+  }, []);
 
   const hasActiveFilters =
     filters.search.trim().length > 0 ||
@@ -310,48 +314,11 @@ export function AlumniArchiveView({ students, onExportToast }: AlumniArchiveView
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {filteredEntries.map((entry) => (
-            <button
+            <AlumniPortraitCard
               key={entry.record.id}
-              type="button"
-              onClick={() => setSelectedAlumni(entry)}
-              className="group flex flex-col overflow-hidden rounded-2xl bg-[#FFFFFF] text-left transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-lg focus:outline-none"
-            >
-              <div className="relative aspect-[4/4.4] w-full overflow-hidden bg-[#EDF4EF]">
-                <img
-                  src={entry.record.photo_url ?? ''}
-                  alt={entry.fullName}
-                  className="pointer-events-none h-full w-full select-none object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-                <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-[#FFFFFF]/95 px-2.5 py-1 text-[11px] font-semibold text-brand shadow-sm backdrop-blur-sm">
-                  <CheckCircle className="h-3.5 w-3.5" />
-                  <span>Verified</span>
-                </span>
-              </div>
-
-              <div className="flex flex-1 flex-col p-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-brand">
-                  {formatDepartmentDisplay(entry.record.department)}
-                </p>
-                <h3 className="mt-1 truncate text-[15px] font-bold tracking-[-0.015em] text-ink-primary">
-                  {entry.fullName}
-                </h3>
-                {(entry.course || entry.strand) && (
-                  <p className="mt-1 line-clamp-2 text-[12.5px] leading-snug text-ink-secondary">
-                    {entry.course || entry.strand}
-                  </p>
-                )}
-                <div className="mt-auto flex items-center justify-between pt-3 text-[12px] text-ink-secondary">
-                  <span className="tabular-nums font-semibold text-ink-primary">
-                    {entry.record.school_year_graduated
-                      ? `SY ${entry.record.school_year_graduated}`
-                      : 'Verified Graduate'}
-                  </span>
-                  <span className="tabular-nums text-[11.5px]">
-                    {entry.record.department_student_id}
-                  </span>
-                </div>
-              </div>
-            </button>
+              entry={entry}
+              onSelect={handleSelectAlumni}
+            />
           ))}
         </div>
       )}
@@ -466,3 +433,52 @@ export function AlumniArchiveView({ students, onExportToast }: AlumniArchiveView
     </section>
   );
 }
+
+interface AlumniPortraitCardProps {
+  entry: VerifiedAlumniEntry;
+  onSelect: (entry: VerifiedAlumniEntry) => void;
+}
+
+const AlumniPortraitCard = memo(function AlumniPortraitCard({
+  entry,
+  onSelect,
+}: AlumniPortraitCardProps) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(entry)}
+      aria-label={`${entry.fullName} — ${entry.record.school_year_graduated ? `SY ${entry.record.school_year_graduated}` : formatDepartmentDisplay(entry.record.department)}`}
+      className="group relative aspect-[3/4] w-full overflow-hidden rounded-2xl bg-[#FFFFFF] p-3.5 text-left shadow-[0_4px_20px_-6px_rgba(20,31,24,0.10)] transition-shadow duration-300 hover:shadow-[0_14px_34px_-10px_rgba(20,31,24,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+    >
+      {/* Padded, centered, non-stretched portrait container (Photo-only resting state) */}
+      <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-[#F4F8F5]">
+        <img
+          src={entry.record.photo_url ?? ''}
+          alt={entry.fullName}
+          loading="lazy"
+          decoding="async"
+          className="pointer-events-none max-h-full max-w-full select-none object-contain"
+        />
+      </div>
+
+      {/* Bottom Slide-Up Hover Drawer (solid NORMI forest-green theme, gentle 150ms hover-in delay, instant hover-out) */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex min-h-[25%] translate-y-[102%] flex-col justify-center bg-[#17582D] px-4 py-3 text-white transition-transform duration-300 delay-0 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] group-hover:translate-y-0 group-hover:delay-150 group-focus-visible:translate-y-0 group-focus-visible:delay-150">
+        <h3 className="truncate text-[14.5px] font-bold leading-snug tracking-[-0.015em] text-white">
+          {entry.fullName}
+        </h3>
+        <p className="tabular-nums mt-0.5 truncate text-[12px] font-semibold text-[#F5C14A]">
+          {entry.record.school_year_graduated
+            ? `Batch SY ${entry.record.school_year_graduated}`
+            : formatDepartmentDisplay(entry.record.department)}
+          {' • '}
+          {formatDepartmentDisplay(entry.record.department)}
+        </p>
+        {(entry.course || entry.strand) && (
+          <p className="mt-0.5 truncate text-[12px] font-medium text-white/85">
+            {entry.course || entry.strand}
+          </p>
+        )}
+      </div>
+    </button>
+  );
+});

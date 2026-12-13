@@ -12,6 +12,7 @@ import {
   type EditorialBoardDTO,
 } from '@api/contracts/editorialBoard.contract';
 import { HoverDropdown } from '../common/HoverDropdown';
+import { UserAvatar } from '../common/ProfileAvatar';
 import { SearchInputWithRecents } from '../common/SearchInputWithRecents';
 import { UiButton } from '../common/UiButton';
 import { ScrollReveal } from '../motion/MotionPrimitives';
@@ -194,10 +195,20 @@ export function EditorialBoardView({
                 return (
                   <tr key={m.id} className="transition-colors hover:bg-brand-soft/50">
                     <td className="px-4 py-3.5">
-                      <p className="font-semibold text-ink-primary">{m.full_name}</p>
-                      <p className="tabular-nums mt-0.5 text-[12px] text-ink-secondary">
-                        {m.staff_id} • {m.email}
-                      </p>
+                      <div className="flex items-center gap-3">
+                        <UserAvatar
+                          src={m.avatar_url}
+                          name={m.full_name}
+                          size="sm"
+                          showOnlineDot={false}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-ink-primary">{m.full_name}</p>
+                          <p className="tabular-nums mt-0.5 truncate text-[12px] text-ink-secondary">
+                            {m.staff_id} • {m.email}
+                          </p>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-ink-primary">{m.role}</p>

@@ -235,6 +235,7 @@ export function AlumniExportModal({
       onExportComplete('Pop-up blocked — please allow pop-ups to print the PDF report.');
       return;
     }
+    printWin.opener = null;
 
     const tableRowsHtml = rows
       .map(

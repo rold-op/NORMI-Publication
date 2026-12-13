@@ -12,10 +12,18 @@ import {
   csvImportCommitSchema,
   updateStudentSchema,
 } from '../../../api/validators/zodSchemas';
+import {
+  ACADEMIC_RECORD_COLUMNS,
+  AUDIT_LOG_COLUMNS,
+  CLAIMING_LOG_COLUMNS,
+  STUDENT_COLUMNS,
+  STUDENT_WITH_RECORDS_SELECT,
+} from '../config/dbColumns';
 import { env } from '../config/env';
 import { getSupabaseAdmin } from '../config/supabaseAdmin';
 import { authMiddleware, type AuthenticatedRequest } from '../middleware/authMiddleware';
 import { requirePermission } from '../middleware/rbacGuard';
+import { sanitizePostgrestSearch, validateUuidParams } from '../middleware/securityMiddleware';
 import { recordAuditLog } from '../services/auditLog.service';
 import {
   commitCsvRows,
@@ -71,30 +79,145 @@ const SUPABASE_PAGE_SIZE = 1000;
 
 async function fetchAllStudentsFromDb(): Promise<StudentWithRecordsDTO[]> {
   const supabase = getSupabaseAdmin();
-  const allStudents: StudentWithRecordsDTO[] = [];
-  let offset = 0;
 
-  while (true) {
-    const { data, error } = await supabase
+  const { count, error: countErr } = await supabase
+    .from('students')
+    .select('id', { count: 'exact', head: true });
+
+  if (countErr) throw new Error(countErr.message);
+  const total = count ?? 0;
+  if (total === 0) return [];
+
+  const totalPages = Math.ceil(total / SUPABASE_PAGE_SIZE);
+  const pagePromises = Array.from({ length: totalPages }, (_, pageIdx) => {
+    const offset = pageIdx * SUPABASE_PAGE_SIZE;
+    return supabase
       .from('students')
-      .select('*, records:student_academic_records(*)')
+      .select(STUDENT_WITH_RECORDS_SELECT)
       .order('last_name', { ascending: true })
       .order('id', { ascending: true })
       .range(offset, offset + SUPABASE_PAGE_SIZE - 1);
+  });
 
-    if (error) throw new Error(error.message);
-    if (!data || data.length === 0) break;
-
-    allStudents.push(...(data as StudentWithRecordsDTO[]));
-    if (data.length < SUPABASE_PAGE_SIZE) break;
-    offset += SUPABASE_PAGE_SIZE;
+  const results = await Promise.all(pagePromises);
+  const allStudents: StudentWithRecordsDTO[] = [];
+  for (const res of results) {
+    if (res.error) throw new Error(res.error.message);
+    if (res.data) allStudents.push(...(res.data as StudentWithRecordsDTO[]));
   }
 
   return allStudents;
 }
 
-studentsRouter.get('/', async (_req: AuthenticatedRequest, res: Response, next) => {
+studentsRouter.get('/dashboard-summary', async (req: AuthenticatedRequest, res: Response, next) => {
   try {
+    const supabase = getSupabaseAdmin();
+    const schoolYear = typeof req.query.school_year === 'string' ? req.query.school_year.trim() : '';
+    const filterSy = schoolYear && schoolYear !== 'ALL' ? schoolYear : null;
+
+    const buildRecCount = () => {
+      let q = supabase
+        .from('student_academic_records')
+        .select('id', { count: 'exact', head: true });
+      if (filterSy) q = q.eq('school_year_graduated', filterSy);
+      return q;
+    };
+
+    const recentClaimsQuery = supabase
+      .from('claiming_logs')
+      .select(CLAIMING_LOG_COLUMNS)
+      .order('claimed_at', { ascending: false })
+      .limit(10);
+    if (filterSy) recentClaimsQuery.eq('school_year', filterSy);
+
+    const [
+      totalStudentsRes,
+      totalRecordsRes,
+      verifiedAlumniRes,
+      yearbooksClaimedRes,
+      papersClaimedRes,
+      bothClaimedRes,
+      recentClaimsRes,
+      recentAuditsRes,
+    ] = await Promise.all([
+      supabase.from('students').select('id', { count: 'exact', head: true }),
+      buildRecCount(),
+      buildRecCount().eq('is_verified', true).not('photo_url', 'is', null),
+      buildRecCount().eq('yearbook_claimed', true),
+      buildRecCount().eq('school_papers_claimed', true),
+      buildRecCount().eq('yearbook_claimed', true).eq('school_papers_claimed', true),
+      recentClaimsQuery,
+      supabase
+        .from('editorial_audit_logs')
+        .select(AUDIT_LOG_COLUMNS)
+        .order('created_at', { ascending: false })
+        .limit(15),
+    ]);
+
+    res.json({
+      summary: {
+        totalStudents: totalStudentsRes.count ?? 0,
+        totalRecords: totalRecordsRes.count ?? 0,
+        verifiedAlumni: verifiedAlumniRes.count ?? 0,
+        yearbooksClaimed: yearbooksClaimedRes.count ?? 0,
+        schoolPapersClaimed: papersClaimedRes.count ?? 0,
+        bothClaimed: bothClaimedRes.count ?? 0,
+      },
+      recentClaims: recentClaimsRes.data ?? [],
+      recentAuditLogs: recentAuditsRes.data ?? [],
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+studentsRouter.get('/', async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const rawPage = req.query.page ? Number(req.query.page) : null;
+    const rawLimit = req.query.limit ? Number(req.query.limit) : null;
+
+    if (rawPage !== null || rawLimit !== null) {
+      const supabase = getSupabaseAdmin();
+      const page = Math.max(1, Number.isFinite(rawPage) && rawPage ? Math.floor(rawPage) : 1);
+      const limit = Math.min(
+        100,
+        Math.max(1, Number.isFinite(rawLimit) && rawLimit ? Math.floor(rawLimit) : 50)
+      );
+      const from = (page - 1) * limit;
+      const to = from + limit - 1;
+      const rawSearch = typeof req.query.search === 'string' ? req.query.search : '';
+      const search = sanitizePostgrestSearch(rawSearch);
+
+      let query = supabase
+        .from('students')
+        .select(STUDENT_WITH_RECORDS_SELECT, { count: 'exact' })
+        .order('last_name', { ascending: true })
+        .order('id', { ascending: true });
+
+      if (search) {
+        query = query.or(
+          `first_name.ilike.%${search}%,last_name.ilike.%${search}%,rfid_uid.ilike.%${search}%`
+        );
+      }
+
+      const { data, count, error } = await query.range(from, to);
+      if (error) throw new Error(error.message);
+
+      const hydrated = await hydratePortraitSignedUrls((data ?? []) as StudentWithRecordsDTO[]);
+      const total = count ?? hydrated.length;
+      res.json({
+        students: hydrated,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+          hasMore: from + hydrated.length < total,
+        },
+      });
+      return;
+    }
+
     const allStudents = await fetchAllStudentsFromDb();
     const hydrated = await hydratePortraitSignedUrls(allStudents);
     res.json({ students: hydrated });
@@ -103,22 +226,72 @@ studentsRouter.get('/', async (_req: AuthenticatedRequest, res: Response, next) 
   }
 });
 
-studentsRouter.get('/alumni-archive', async (_req: AuthenticatedRequest, res: Response, next) => {
+studentsRouter.get('/alumni-archive', async (req: AuthenticatedRequest, res: Response, next) => {
   try {
-    const allStudents = await fetchAllStudentsFromDb();
-    const verifiedOnly = allStudents
-      .map((student) => ({
-        ...student,
-        records: (student.records ?? []).filter(
-          (rec) =>
-            rec.is_verified === true &&
-            Boolean(rec.photo_url && rec.photo_url.trim().length > 0) &&
-            ['Elementary', 'Junior High', 'Senior High', 'College'].includes(rec.department)
-        ),
-      }))
-      .filter((student) => student.records.length > 0);
-    const hydrated = await hydratePortraitSignedUrls(verifiedOnly);
-    res.json({ alumni: hydrated });
+    const supabase = getSupabaseAdmin();
+    const rawPage = req.query.page ? Number(req.query.page) : null;
+    const rawLimit = req.query.limit ? Number(req.query.limit) : null;
+    const department = typeof req.query.department === 'string' ? req.query.department.trim() : '';
+    const schoolYear = typeof req.query.school_year === 'string' ? req.query.school_year.trim() : '';
+
+    // Single relational query directly on verified records with portraits (eliminates 5,000-row scan)
+    let query = supabase
+      .from('student_academic_records')
+      .select(`${ACADEMIC_RECORD_COLUMNS}, student:students(${STUDENT_COLUMNS})`, { count: 'exact' })
+      .eq('is_verified', true)
+      .not('photo_url', 'is', null)
+      .neq('photo_url', '')
+      .in('department', ['Elementary', 'Junior High', 'Senior High', 'College'])
+      .order('verified_at', { ascending: false });
+
+    if (department && department !== 'ALL') query = query.eq('department', department);
+    if (schoolYear && schoolYear !== 'ALL') query = query.eq('school_year_graduated', schoolYear);
+
+    const page = rawPage !== null ? Math.max(1, Math.floor(rawPage)) : 1;
+    const limit =
+      rawLimit !== null ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
+
+    if (rawPage !== null || rawLimit !== null) {
+      const from = (page - 1) * limit;
+      query = query.range(from, from + limit - 1);
+    }
+
+    const { data, count, error } = await query;
+    if (error) throw new Error(error.message);
+
+    // Group joined records back into StudentWithRecordsDTO shape
+    const studentMap = new Map<string, StudentWithRecordsDTO>();
+    for (const row of (data ?? []) as Array<Record<string, unknown>>) {
+      const st = row.student as StudentWithRecordsDTO | null;
+      if (!st || !st.id) continue;
+      const { student: _ignored, ...recFields } = row;
+      const existing = studentMap.get(st.id);
+      if (existing) {
+        existing.records.push(recFields as unknown as StudentWithRecordsDTO['records'][number]);
+      } else {
+        studentMap.set(st.id, {
+          ...st,
+          records: [recFields as unknown as StudentWithRecordsDTO['records'][number]],
+        });
+      }
+    }
+
+    const hydrated = await hydratePortraitSignedUrls(Array.from(studentMap.values()));
+    const total = count ?? hydrated.length;
+    res.json({
+      alumni: hydrated,
+      ...(rawPage !== null || rawLimit !== null
+        ? {
+            pagination: {
+              page,
+              limit,
+              total,
+              totalPages: Math.max(1, Math.ceil(total / limit)),
+              hasMore: (page - 1) * limit + (data?.length ?? 0) < total,
+            },
+          }
+        : {}),
+    });
   } catch (err) {
     next(err);
   }
@@ -126,6 +299,7 @@ studentsRouter.get('/alumni-archive', async (_req: AuthenticatedRequest, res: Re
 
 studentsRouter.patch(
   '/:id/records/:recordId/verify',
+  validateUuidParams('id', 'recordId'),
   requirePermission('can_import_csv'),
   async (req: AuthenticatedRequest, res: Response, next) => {
     try {
@@ -136,7 +310,7 @@ studentsRouter.patch(
       const supabase = getSupabaseAdmin();
       const { data: existing, error: fetchErr } = await supabase
         .from('student_academic_records')
-        .select('*')
+        .select('id, student_id, photo_url, department, department_student_id')
         .eq('id', recordId)
         .eq('student_id', studentId)
         .single();
@@ -163,7 +337,7 @@ studentsRouter.patch(
         })
         .eq('id', recordId)
         .eq('student_id', studentId)
-        .select('*')
+        .select(ACADEMIC_RECORD_COLUMNS)
         .single();
 
       if (updateErr || !updated) {
@@ -209,7 +383,7 @@ studentsRouter.post(
           address: payload.address,
           phone_number: payload.phone_number || null,
         })
-        .select('*')
+        .select(STUDENT_COLUMNS)
         .single();
 
       if (studentErr || !student) {
@@ -228,7 +402,7 @@ studentsRouter.post(
           year_level: payload.year_level,
           school_year_graduated: payload.school_year_graduated || null,
         })
-        .select('*')
+        .select(ACADEMIC_RECORD_COLUMNS)
         .single();
 
       if (recErr || !record) {
@@ -253,6 +427,7 @@ studentsRouter.post(
 
 studentsRouter.patch(
   '/:id',
+  validateUuidParams('id'),
   requirePermission('can_import_csv'),
   async (req: AuthenticatedRequest, res: Response, next) => {
     try {
@@ -276,7 +451,7 @@ studentsRouter.patch(
           phone_number: payload.phone_number || null,
         })
         .eq('id', req.params.id)
-        .select('*')
+        .select(STUDENT_COLUMNS)
         .single();
 
       if (studentErr || !student) {
@@ -312,7 +487,7 @@ studentsRouter.patch(
 
       const { data: records } = await supabase
         .from('student_academic_records')
-        .select('*')
+        .select(ACADEMIC_RECORD_COLUMNS)
         .eq('student_id', req.params.id);
 
       await recordAuditLog({
@@ -334,6 +509,7 @@ studentsRouter.patch(
 
 studentsRouter.post(
   '/:id/levels',
+  validateUuidParams('id'),
   requirePermission('can_import_csv'),
   async (req: AuthenticatedRequest, res: Response, next) => {
     try {
@@ -357,7 +533,7 @@ studentsRouter.post(
           year_level: payload.year_level,
           school_year_graduated: payload.school_year_graduated || null,
         })
-        .select('*')
+        .select(ACADEMIC_RECORD_COLUMNS)
         .single();
 
       if (error || !record) {
